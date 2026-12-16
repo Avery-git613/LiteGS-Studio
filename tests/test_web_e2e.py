@@ -113,7 +113,7 @@ def main() -> None:
         assert net["qr_png_b64"] and net["mobile_url"].endswith("/mobile")
         scenes = _req_json(f"{base}/api/scenes")
         sids = [s["scene_id"] for s in scenes["scenes"]]
-        assert "poster_hd" in sids and "dozer_hd" in sids
+        assert "poster_hd" in sids and "dozer_hd" in sids and "bonsai_hd" in sids
         print(f"[PASS] GET /api/network_info & /api/scenes -> {sids}")
 
         # 3. Render all 4 diagnostic modes
@@ -138,19 +138,56 @@ def main() -> None:
                 mode_imgs["orig_rgb"] = _decode_b64_img(r["left_b64"])
             print(f"[PASS] POST /api/render mode={mode} -> {r['render_ms']}ms ({r['fps_est']} FPS)")
 
-        # 4. Live size-budget compression
+        # 4. Interactive 3D Editor: SOR cleaner, ROI lock, Crop Subject on bonsai_hd, 3D Pin, Keyframes & Video export
+        pin_res = _req_json(
+            f"{base}/api/edit/add_pin",
+            {"scene_id": "poster_hd", "u_norm": 0.5, "v_norm": 0.5, "label": "文字核验点"},
+        )
+        assert len(pin_res["pins"]) >= 1
+        roi_res = _req_json(
+            f"{base}/api/edit/box_action",
+            {"scene_id": "poster_hd", "action": "lock_roi", "box_norm": [0.25, 0.45, 0.70, 0.85]},
+        )
+        assert roi_res["roi_count"] > 100
+        kf1 = _req_json(f"{base}/api/keyframes/save", {"scene_id": "poster_hd", "name": "正视全景", "yaw_deg": 0.0, "zoom": 1.0})
+        kf2 = _req_json(f"{base}/api/keyframes/save", {"scene_id": "poster_hd", "name": "右侧细节", "yaw_deg": 18.0, "zoom": 1.35})
+        assert len(kf2["keyframes"]) >= 2
+
+        sor_res = _req_json(f"{base}/api/edit/clean_floaters", {"scene_id": "bonsai_hd"})
+        crop_res = _req_json(
+            f"{base}/api/edit/box_action",
+            {"scene_id": "bonsai_hd", "action": "crop_subject", "box_norm": [0.27, 0.12, 0.73, 0.88]},
+        )
+        assert crop_res["after_n"] < sor_res["after_n"]
+        _req_json(f"{base}/api/edit/reset", {"scene_id": "bonsai_hd"})
+        print(
+            f"[PASS] 3D Editor (Pins={len(pin_res['pins'])}, ROI={roi_res['roi_count']}, "
+            f"Bonsai Crop {sor_res['after_n']}->{crop_res['after_n']})"
+        )
+
+        # 5. Live size-budget compression (with locked ROI) & Progressive PK
         comp = _req_json(
             f"{base}/api/compress",
             {"scene_id": "poster_hd", "target_mb": 1.2, "edge_protect": True, "finetune_steps": 60},
         )
-        assert Path(comp["file_path"]).exists()
+        assert Path(comp["file_path"]).exists() and comp["roi_kept_gaussians"] > 0
         assert comp["disk_mb"] <= 1.28, f"Budget exceeded: {comp['disk_mb']}"
+        pk = _req_json(f"{base}/api/progressive_pk", {"scene_id": "poster_hd"})
+        assert len(pk["layers"]) == 3 and pk["layers"][0]["bytes"] < pk["layers"][2]["bytes"]
         print(
-            f"[PASS] POST /api/compress target=1.2 MB -> actual={comp['disk_mb']:.3f} MB "
-            f"({comp['ratio']}x), PSNR={comp['eval']['mean_psnr_db']:.2f} dB"
+            f"[PASS] POST /api/compress & /api/progressive_pk -> {comp['disk_mb']:.3f} MB, "
+            f"L0={pk['layers'][0]['mb']:.2f}MB -> L2={pk['layers'][2]['mb']:.2f}MB"
         )
 
-        # 5. Live ablation endpoint
+        # 6. Export Split-Curtain Video/GIF
+        vid_exp = _req_json(
+            f"{base}/api/export_video",
+            {"scene_id": "poster_hd", "left_variant": "vanilla", "right_variant": "live_custom", "num_frames": 24},
+        )
+        assert vid_exp["mp4_kb"] > 10.0 and vid_exp["gif_kb"] > 10.0
+        print(f"[PASS] POST /api/export_video -> MP4={vid_exp['mp4_kb']} KB, GIF={vid_exp['gif_kb']} KB")
+
+        # 7. Live ablation endpoint
         ab = _req_json(
             f"{base}/api/ablation",
             {"scene_id": "poster_hd", "prune_keep_ratio": 0.34, "use_edge_protection": True},
@@ -158,61 +195,87 @@ def main() -> None:
         assert ab["mean_psnr_db"] > 25.0 and ab["preview_b64"]
         print(f"[PASS] POST /api/ablation -> {ab['disk_mb']} MB, PSNR={ab['mean_psnr_db']} dB")
 
-        # 6. Offline zero-CDN HTML export
+        # 8. Offline zero-CDN Progressive HTML export (with embedded Pins & Keyframes)
         exp = _req_json(f"{base}/api/export_html", {"scene_id": "poster_hd", "variant_id": "live_custom"})
         exp_html = _req_text(f"{base}{exp['download_url']}")
         ext_urls = re.findall(r"https?://[^\s'\"<>]+", exp_html)
         assert not ext_urls, f"Found external URLs in offline HTML: {ext_urls}"
-        assert exp["html_mb"] < 4.0
-        print(f"[PASS] POST /api/export_html -> {exp['filename']} ({exp['html_mb']:.2f} MB, zero external URLs)")
+        assert "文字核验点" in exp_html and "CHUNKS_B64" in exp_html and exp["html_mb"] < 4.0
+        print(f"[PASS] POST /api/export_html (Progressive+Pins) -> {exp['filename']} ({exp['html_mb']:.2f} MB, 0 URLs)")
 
-        # 7. Mobile scene payload
-        mp = _req_json(f"{base}/api/mobile_scene_payload/poster_hd?variant_id=ours_full")
+        # 9. External PLY Import & Sample Video Creation endpoints
+        ply_path = ROOT / "outputs" / "models" / "poster_hd_baseline.ply"
+        imp_res = _post_multipart(f"{base}/api/create/import_ply", ply_path, target_mb=1.2)
+        assert imp_res["compressed_mb"] <= 1.35
+        print(f"[PASS] POST /api/create/import_ply -> {imp_res['scene_id']} ({imp_res['orig_mb']} -> {imp_res['compressed_mb']} MB)")
+
+        # Trigger sample video creation job and wait for completion
+        boundary = "----LiteGSVideoBoundary"
+        v_body = (
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"use_sample\"\r\n\r\ntrue\r\n"
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"preset\"\r\n\r\nfast\r\n"
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"target_mb\"\r\n\r\n1.5\r\n"
+            f"--{boundary}--\r\n"
+        ).encode("utf-8")
+        v_req = urllib.request.Request(
+            f"{base}/api/create/from_video", data=v_body,
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"}, method="POST"
+        )
+        with _DIRECT_OPENER.open(v_req, timeout=30) as resp:
+            v_job = json.loads(resp.read().decode("utf-8"))
+        for _ in range(90):
+            js = _req_json(f"{base}/api/create/job/{v_job['job_id']}")
+            if js["status"] in ("done", "error"):
+                break
+            time.sleep(1.0)
+        assert js["status"] == "done", f"Sample video job failed: {js}"
+        print(f"[PASS] POST /api/create/from_video (Sample Ring Video) -> {js['created_scene_id']} ({js['orig_mb']} -> {js['compressed_mb']} MB)")
+
+        # 10. Mobile scene payload & photo-to-3D (< 10s requirement)
+        mp = _req_json(f"{base}/api/mobile_scene_payload/bonsai_hd?variant_id=ours_full")
         assert mp["payload_b64"] and mp["meta"]["n"] > 1000
-        print(f"[PASS] GET /api/mobile_scene_payload/poster_hd -> n={mp['meta']['n']}")
-
-        # 8. Mobile photo-to-3D (< 10s requirement)
         sample_photo = ROOT / "assets" / "sample_mobile_input.jpg"
         mob = _post_multipart(f"{base}/api/mobile_photo_to_3d", sample_photo, target_mb=1.5)
         assert mob["total_time_s"] < 10.0, f"Mobile pipeline took {mob['total_time_s']}s (>= 10s)"
         assert mob["compressed_mb"] <= 1.65 and mob["payload_b64"]
         print(
-            f"[PASS] POST /api/mobile_photo_to_3d -> {mob['scene_id']}, "
+            f"[PASS] Mobile presets & POST /api/mobile_photo_to_3d -> {mob['scene_id']}, "
             f"{mob['orig_mb']} MB -> {mob['compressed_mb']} MB ({mob['ratio']}x) in {mob['total_time_s']}s"
         )
 
-        # 9. Build Fig 11: Web Studio & Mobile Overview visual showcase
+        # 11. Build Fig 15: Web Studio v2.0 & Progressive Showcase Overview
         plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
         plt.rcParams["axes.unicode_minus"] = False
-        fig, axes = plt.subplots(2, 3, figsize=(13.5, 7.6))
+        fig, axes = plt.subplots(2, 3, figsize=(13.8, 7.6))
+        l0_u8 = _decode_b64_img(pk["layers"][0]["img_b64"])
         tiles = [
-            ("1. 原始渲染对比基准 (RGB)", mode_imgs["orig_rgb"]),
-            ("2. 本文压缩实时渲染 (RGB)", mode_imgs["rgb"]),
-            ("3. 三维高斯椭球几何骨架", mode_imgs["ellipsoids"]),
-            ("4. 3D 保留/剪枝分布 (绿留红删)", mode_imgs["prune_map"]),
-            ("5. 5× 像素误差热力图诊断", mode_imgs["error_heatmap"]),
-            ("6. 手机扫码随手拍联动二维码", _decode_b64_img(net["qr_png_b64"])),
+            ("1. 真实光影对比 (含金色 ROI 锁区)", mode_imgs["rgb"]),
+            ("2. 三维高斯椭球几何骨架", mode_imgs["ellipsoids"]),
+            ("3. 绿留/红删/金锁 3D 空间分布", mode_imgs["prune_map"]),
+            ("4. 5× 像素误差热力图诊断", mode_imgs["error_heatmap"]),
+            (f"5. MSGP v2 首包 L0 秒开 ({pk['layers'][0]['mb']:.2f}MB)", l0_u8),
+            ("6. 手机扫码拍照/录视频联动二维码", _decode_b64_img(net["qr_png_b64"])),
         ]
         for ax, (t_str, im) in zip(axes.flat, tiles):
             ax.imshow(im)
-            ax.set_title(t_str, fontsize=10, fontweight="bold")
+            ax.set_title(t_str, fontsize=9.8, fontweight="bold")
             ax.axis("off")
         fig.suptitle(
-            f"LiteGS-Studio 全栈交互工作台与手机 H5 实测截图总览 (目标 1.2MB -> 实盘 {comp['disk_mb']:.2f}MB, 单图 3D 耗时 {mob['total_time_s']:.2f}s)",
-            fontsize=12.5,
+            f"LiteGS-Studio v2.0 全栈交互工作台总览 (3D 精修+ROI锁 · 定容 {comp['disk_mb']:.2f}MB · 单图 {mob['total_time_s']:.2f}s · 渐进首包 {pk['layers'][0]['mb']:.2f}MB)",
+            fontsize=12.0,
             fontweight="bold",
         )
         plt.tight_layout()
-        fig11_p = ROOT / "outputs" / "figures" / "fig11_web_studio_overview.png"
-        fig11_p.parent.mkdir(parents=True, exist_ok=True)
-        plt.savefig(fig11_p, dpi=300, bbox_inches="tight")
+        fig15_p = ROOT / "outputs" / "figures" / "fig15_web_studio_v2_overview.png"
+        fig15_p.parent.mkdir(parents=True, exist_ok=True)
+        plt.savefig(fig15_p, dpi=300, bbox_inches="tight")
         plt.close(fig)
         import shutil
         (ROOT / "assets").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(fig11_p, ROOT / "assets" / "fig11_web_studio_overview.png")
-        print(f"[PASS] Generated {fig11_p}")
+        shutil.copy2(fig15_p, ROOT / "assets" / "fig15_web_studio_v2_overview.png")
+        print(f"[PASS] Generated {fig15_p}")
 
-        print("\nALL E2E WEB & MOBILE TESTS PASSED.")
+        print("\nALL E2E v2.0 WEB, VIDEO CREATOR & MOBILE TESTS PASSED.")
     finally:
         server.should_exit = True
         th.join(timeout=5)

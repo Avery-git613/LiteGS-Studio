@@ -16,6 +16,10 @@ weights/*.pth
 outputs/
 *.ply
 *.mesongs
+*.msgp
+*.mp4
+*.gif
+!assets/*.gif
 *.npz
 *.bin
 

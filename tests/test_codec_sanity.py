@@ -11,8 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from litegs.codec.bitstream import CodecConfig, compress_model, decode_from_file, encode_to_file
+from litegs.codec.progressive import decode_progressive_bytes, encode_progressive_to_file
 from litegs.codec.quantizer import pack_nbits, unpack_nbits
 from litegs.codec.size_planner import plan_compression_for_budget
+from litegs.scene_editor import clean_floaters_sor
 from litegs.codec.transforms import (
     canonicalize_quaternions,
     euler_zyx_to_quats,
@@ -157,12 +159,90 @@ def test_ilp_size_budget_planning() -> None:
     print("[PASS] Test 4 (0-1 ILP Target Size Budget Planning)")
 
 
+def test_progressive_prefix_decoding() -> None:
+    """Verify 3-layer progressive MSGP encoding & genuine prefix-truncated decoding for L0, L1, and L2."""
+    rng = np.random.default_rng(777)
+    n = 3000
+    model = GaussianModel(
+        means=rng.uniform(-2.0, 2.0, size=(n, 3)).astype(np.float32),
+        scales=rng.uniform(-5.0, -1.5, size=(n, 3)).astype(np.float32),
+        quats=canonicalize_quaternions(rng.normal(size=(n, 4)).astype(np.float32)),
+        opacities=rng.uniform(-1.0, 3.0, size=(n,)).astype(np.float32),
+        sh0=rng.normal(scale=0.6, size=(n, 1, 3)).astype(np.float32),
+        shN=rng.normal(scale=0.05, size=(n, 15, 3)).astype(np.float32),
+    )
+    cfg = CodecConfig(prune_keep_ratio=1.0, octree_depth=12, sh0_bits=7, scale_bits=6, euler_bits=6, opacity_bits=6, shN_keep_ratio=0.30, shN_codebook_k=64)
+    with tempfile.TemporaryDirectory() as tmp:
+        prog_p = Path(tmp) / "test_prog.msgp"
+        info = encode_progressive_to_file(model, cfg, prog_p, device="cpu")
+        raw = prog_p.read_bytes()
+        ends = info["cumulative_bytes"]
+        assert ends[0] < ends[1] < ends[2] == len(raw)
+
+        # Slice ONLY prefix up to end of L0, then L0+L1, then full L0+L1+L2
+        m0, meta0 = decode_progressive_bytes(raw[: ends[0]])
+        m1, meta1 = decode_progressive_bytes(raw[: ends[1]])
+        m2, meta2 = decode_progressive_bytes(raw)
+        assert meta0["decoded_layer"] == 0 and m0.num_gaussians == info["layer_counts"][0]
+        assert meta1["decoded_layer"] == 1 and m1.num_gaussians == info["layer_counts"][1]
+        assert meta2["decoded_layer"] == 2 and m2.num_gaussians == n
+        assert float(np.max(np.abs(m2.shN))) > 1e-4, "Global shN VQ missing in Layer 2"
+
+        # Auto-dispatch via decode_from_file
+        m_auto, _ = decode_from_file(prog_p)
+        assert m_auto.num_gaussians == n
+    print(
+        f"[PASS] Test 5 (3-Layer Progressive Prefix Decoding): bytes={ends} -> counts={info['layer_counts']}"
+    )
+
+
+def test_sor_floater_cleaning_and_roi_lock() -> None:
+    """Verify k-NN SOR removes spatial outliers and ROI-locked compression preserves 100% of ROI Gaussians."""
+    rng = np.random.default_rng(888)
+    n_core = 1800
+    n_floaters = 200
+    core_xyz = rng.normal(scale=0.5, size=(n_core, 3)).astype(np.float32)
+    far_xyz = rng.uniform(8.0, 15.0, size=(n_floaters, 3)).astype(np.float32)
+    xyz = np.vstack([core_xyz, far_xyz])
+    n = len(xyz)
+    model = GaussianModel(
+        means=xyz,
+        scales=rng.uniform(-4.5, -2.0, size=(n, 3)).astype(np.float32),
+        quats=canonicalize_quaternions(rng.normal(size=(n, 4)).astype(np.float32)),
+        opacities=np.concatenate([np.full(n_core, 2.0), np.full(n_floaters, -5.0)]).astype(np.float32),
+        sh0=rng.normal(scale=0.5, size=(n, 1, 3)).astype(np.float32),
+        shN=np.zeros((n, 15, 3), dtype=np.float32),
+    )
+    cleaned, keep_idx, cinfo = clean_floaters_sor(model)
+    assert cinfo["removed_n"] >= n_floaters and cleaned.num_gaussians <= n_core + 20
+
+    # Lock first 120 core Gaussians under aggressive ~0.25 MB compression budget
+    roi_mask = np.zeros((cleaned.num_gaussians,), dtype=bool)
+    roi_mask[:120] = True
+    with tempfile.TemporaryDirectory() as tmp:
+        res = compress_model(
+            cleaned,
+            Path(tmp) / "roi_locked.mesongs",
+            config=CodecConfig(use_edge_protection=True, use_edge_mixed_quant=True, shN_keep_ratio=0.0, shN_codebook_k=0),
+            target_mb=0.12,
+            roi_mask=roi_mask,
+            device="cpu",
+        )
+        assert res["roi_kept_gaussians"] == 120, f"Expected all 120 ROI Gaussians kept, got {res['roi_kept_gaussians']}"
+    print(
+        f"[PASS] Test 6 (SOR Floater Removal & 3D ROI Hard-Lock): removed={cinfo['removed_n']}, "
+        f"ROI kept={res['roi_kept_gaussians']}/120"
+    )
+
+
 def main() -> None:
     test_quaternion_hemisphere_and_euler_roundtrip()
     test_raht_hand_calculated_energy_conservation()
     test_bitpacking_and_disk_roundtrip()
     test_ilp_size_budget_planning()
-    print("\nALL 4 CODEC SANITY TESTS PASSED.")
+    test_progressive_prefix_decoding()
+    test_sor_floater_cleaning_and_roi_lock()
+    print("\nALL 6 CODEC & v2.0 SANITY TESTS PASSED.")
 
 
 if __name__ == "__main__":

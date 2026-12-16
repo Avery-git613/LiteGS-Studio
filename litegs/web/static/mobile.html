@@ -3,51 +3,60 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-<title>LiteGS-Studio 手机扫码随手拍 3D 体验</title>
+<title>LiteGS-Studio 手机扫码 3D 创作体验</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { background: #070b14; color: #e2e8f0; font-family: system-ui, -apple-system, "Microsoft YaHei", sans-serif; min-height: 100vh; display: flex; flex-direction: column; }
-  header { padding: 12px 16px; background: #0f172a; border-bottom: 1px solid rgba(148,163,184,0.2); display: flex; justify-content: space-between; align-items: center; }
-  header h1 { font-size: 16px; color: #38bdf8; }
-  .wrap { padding: 14px; display: flex; flex-direction: column; gap: 12px; max-width: 560px; margin: 0 auto; width: 100%; }
-  .card { background: #131c31; border: 1px solid rgba(148,163,184,0.2); border-radius: 14px; padding: 14px; }
-  .card h2 { font-size: 14px; color: #7dd3fc; margin-bottom: 8px; }
+  header { padding: 11px 15px; background: #0f172a; border-bottom: 1px solid rgba(148,163,184,0.2); display: flex; justify-content: space-between; align-items: center; }
+  header h1 { font-size: 15.5px; color: #38bdf8; }
+  .wrap { padding: 12px; display: flex; flex-direction: column; gap: 11px; max-width: 560px; margin: 0 auto; width: 100%; }
+  .card { background: #131c31; border: 1px solid rgba(148,163,184,0.2); border-radius: 13px; padding: 13px; }
+  .card h2 { font-size: 13.5px; color: #7dd3fc; margin-bottom: 8px; }
   .cam-btn {
-    display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 13px;
-    border-radius: 12px; background: linear-gradient(135deg, #0284c7, #4f46e5); color: #fff;
-    font-size: 15px; font-weight: 700; cursor: pointer; border: none; text-align: center;
+    display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 12px;
+    border-radius: 11px; background: linear-gradient(135deg, #0284c7, #4f46e5); color: #fff;
+    font-size: 14px; font-weight: 700; cursor: pointer; border: none; text-align: center; margin-bottom: 8px;
   }
-  .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
-  .btn-sm { background: #1e293b; color: #e2e8f0; border: 1px solid rgba(148,163,184,0.25); border-radius: 10px; padding: 9px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
-  select { width: 100%; background: #070b14; color: #e2e8f0; border: 1px solid rgba(148,163,184,0.25); border-radius: 8px; padding: 8px; font-size: 13px; margin-bottom: 10px; }
-  .gl-wrap { position: relative; width: 100%; height: 340px; border-radius: 12px; overflow: hidden; background: #04070e; border: 1px solid rgba(56,189,248,0.35); }
+  .vid-btn {
+    display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 11px;
+    border-radius: 11px; background: linear-gradient(135deg, #059669, #0284c7); color: #fff;
+    font-size: 13.5px; font-weight: 700; cursor: pointer; border: none; text-align: center;
+  }
+  .btn-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-top: 8px; }
+  .btn-sm { background: #1e293b; color: #e2e8f0; border: 1px solid rgba(148,163,184,0.25); border-radius: 9px; padding: 8px 4px; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+  select { width: 100%; background: #070b14; color: #e2e8f0; border: 1px solid rgba(148,163,184,0.25); border-radius: 8px; padding: 7px; font-size: 12.5px; margin-bottom: 9px; }
+  .gl-wrap { position: relative; width: 100%; height: 330px; border-radius: 12px; overflow: hidden; background: #04070e; border: 1px solid rgba(56,189,248,0.35); }
   canvas { width: 100%; height: 100%; display: block; touch-action: none; }
   .gl-hud { position: absolute; top: 8px; left: 8px; background: rgba(15,23,42,0.8); padding: 4px 10px; border-radius: 999px; font-size: 11px; color: #7dd3fc; pointer-events: none; }
-  .stats { font-size: 12.5px; line-height: 1.6; color: #cbd5e1; margin-top: 8px; }
-  #depthImg { width: 100%; max-height: 180px; object-fit: contain; border-radius: 8px; margin-top: 8px; display: none; }
+  .stats { font-size: 12px; line-height: 1.55; color: #cbd5e1; margin-top: 8px; }
+  #depthImg { width: 100%; max-height: 165px; object-fit: contain; border-radius: 8px; margin-top: 8px; display: none; }
 </style>
 </head>
 <body>
 <header>
-  <h1>LiteGS-Studio 随手拍 3D</h1>
-  <span style="font-size:11.5px;color:#94a3b8;">手机端 H5 轻应用</span>
+  <h1>LiteGS-Studio v2.0 随手拍/录 3D</h1>
+  <span style="font-size:11px;color:#94a3b8;">手机 H5 轻应用</span>
 </header>
 
 <div class="wrap">
   <div class="card">
-    <h2>1. 现场拍一张照 -> 秒建并压缩 20× 三维高斯</h2>
-    <label style="font-size:12px;color:#94a3b8;display:block;margin-bottom:4px;">目标压缩预算（手机秒传）</label>
+    <h2>1. 现场拍照片（2秒）或拍 5~10 秒环绕小视频（360° 3DGS）</h2>
+    <label style="font-size:11.5px;color:#94a3b8;display:block;margin-bottom:4px;">目标压缩预算（自动推送至讲台大屏）</label>
     <select id="targetMb">
       <option value="1.0">极限极速版 (1.0 MB)</option>
       <option value="1.5" selected>均衡推荐版 (1.5 MB)</option>
       <option value="2.5">高清细节版 (2.5 MB)</option>
     </select>
     <label class="cam-btn">
-      📷 立即拍照 / 选图生成 3D 高斯
+      📷 拍 1 张照 -> 2 秒秒建 20× 压缩 3D
       <input type="file" id="photoInput" accept="image/*" capture="environment" style="display:none;" onchange="uploadPhoto(this.files[0])" />
     </label>
-    <div id="statusTxt" class="stats">等待拍照上传（系统将自动运行单目深度估计、各向异性 3D 高斯构造与 20× 边缘保护压缩，并同步推送至讲台大屏）。</div>
-    <img id="depthImg" alt="Depth preview" />
+    <label class="vid-btn">
+      🎬 录 5~10 秒环绕短视频 -> 实时生长 360° 3DGS
+      <input type="file" id="videoInput" accept="video/*" capture="environment" style="display:none;" onchange="uploadVideo(this.files[0])" />
+    </label>
+    <div id="statusTxt" class="stats">等待采集上传（系统将自动运行深度估计/视频SfM重建与边缘保护压缩，并同步大屏）。</div>
+    <img id="depthImg" alt="Depth or live preview" />
   </div>
 
   <div class="card">
@@ -57,8 +66,9 @@
       <div class="gl-hud" id="glHud">单指旋转 · 双指缩放</div>
     </div>
     <div class="btn-row">
-      <button class="btn-sm" onclick="loadPresetScene('poster_hd')">秒开压缩后 Poster (360°)</button>
-      <button class="btn-sm" onclick="loadPresetScene('dozer_hd')">秒开压缩后 Dozer (360°)</button>
+      <button class="btn-sm" onclick="loadPresetScene('poster_hd')">Poster 海报</button>
+      <button class="btn-sm" onclick="loadPresetScene('dozer_hd')">Dozer 工程车</button>
+      <button class="btn-sm" onclick="loadPresetScene('bonsai_hd')">Bonsai 盆栽</button>
     </div>
   </div>
 </div>
@@ -123,33 +133,22 @@ function initGL() {
   gl.linkProgram(prog); gl.useProgram(prog);
   vao = gl.createVertexArray(); gl.bindVertexArray(vao);
   const qb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, qb);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,1,1]), gl.STATIC_DRAW);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  const mkB = (loc, sz) => {
-    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
-    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, sz, gl.FLOAT, false, 0, 0);
-    gl.vertexAttribDivisor(loc, 1); return b;
-  };
-  bPos = mkB(1, 3); bScale = mkB(2, 3); bQuat = mkB(3, 4); bCol = mkB(4, 4);
+  bPos = gl.createBuffer(); bScale = gl.createBuffer(); bQuat = gl.createBuffer(); bCol = gl.createBuffer();
   uView = gl.getUniformLocation(prog, "u_view"); uCam = gl.getUniformLocation(prog, "u_cam");
-  counts = new Int32Array(65536);
   gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-  gl.clearColor(0.016, 0.027, 0.055, 1.0);
-  requestAnimationFrame(loop);
+  gl.clearColor(0.04, 0.06, 0.09, 1.0);
 }
 
-function loadPayload(meta, payloadB64) {
+function loadPayload(meta, b64) {
   META = meta; N = meta.n;
-  const bin = atob(payloadB64);
-  const raw = new Uint8Array(bin.length);
+  const bin = atob(b64); const raw = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) raw[i] = bin.charCodeAt(i);
   const dv = new DataView(raw.buffer);
-  pos = new Float32Array(N * 3); scale = new Float32Array(N * 3);
-  quat = new Float32Array(N * 4); color = new Float32Array(N * 4);
-  sPos = new Float32Array(N * 3); sScale = new Float32Array(N * 3);
-  sQuat = new Float32Array(N * 4); sCol = new Float32Array(N * 4);
-  depths = new Float32Array(N); order = new Int32Array(N);
-
+  pos = new Float32Array(N*3); scale = new Float32Array(N*3); quat = new Float32Array(N*4); color = new Float32Array(N*4);
+  sPos = new Float32Array(N*3); sScale = new Float32Array(N*3); sQuat = new Float32Array(N*4); sCol = new Float32Array(N*4);
+  depths = new Float32Array(N); counts = new Int32Array(65536); order = new Int32Array(N);
   for (let i = 0; i < N; i++) {
     const off = i * 18;
     for (let k = 0; k < 3; k++) {
@@ -160,26 +159,25 @@ function loadPayload(meta, payloadB64) {
     for (let k = 0; k < 4; k++) { const v = dv.getInt8(off+9+k)/127.0; quat[i*4+k]=v; qn+=v*v; }
     qn = Math.sqrt(Math.max(qn, 1e-8));
     for (let k = 0; k < 4; k++) quat[i*4+k] /= qn;
-    color[i*4+0]=dv.getUint8(off+13)/255.0; color[i*4+1]=dv.getUint8(off+14)/255.0;
-    color[i*4+2]=dv.getUint8(off+15)/255.0; color[i*4+3]=dv.getUint8(off+16)/255.0;
+    for (let k = 0; k < 4; k++) color[i*4+k] = dv.getUint8(off+13+k)/255.0;
   }
-  gl.bindBuffer(gl.ARRAY_BUFFER, bPos); gl.bufferData(gl.ARRAY_BUFFER, sPos.byteLength, gl.DYNAMIC_DRAW);
-  gl.bindBuffer(gl.ARRAY_BUFFER, bScale); gl.bufferData(gl.ARRAY_BUFFER, sScale.byteLength, gl.DYNAMIC_DRAW);
-  gl.bindBuffer(gl.ARRAY_BUFFER, bQuat); gl.bufferData(gl.ARRAY_BUFFER, sQuat.byteLength, gl.DYNAMIC_DRAW);
-  gl.bindBuffer(gl.ARRAY_BUFFER, bCol); gl.bufferData(gl.ARRAY_BUFFER, sCol.byteLength, gl.DYNAMIC_DRAW);
+  const bindBuf = (buf, loc, sz, bytes) => {
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, sz, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(loc, 1);
+  };
+  bindBuf(bPos, 1, 3, sPos.byteLength); bindBuf(bScale, 2, 3, sScale.byteLength);
+  bindBuf(bQuat, 3, 4, sQuat.byteLength); bindBuf(bCol, 4, 4, sCol.byteLength);
 
-  target = [...meta.center];
-  dist = Math.max(meta.radius * 2.1, 1.2);
-  yaw = 0; pitch = 0.05;
+  target = [...meta.center]; dist = Math.max(meta.radius * 2.0, 1.3); yaw = 0; pitch = 0.05;
   if (meta.init_viewmat) {
     const R = meta.init_viewmat;
-    const cx = -(R[0]*R[3]+R[4]*R[7]+R[8]*R[11]);
-    const cy = -(R[1]*R[3]+R[5]*R[7]+R[9]*R[11]);
-    const cz = -(R[2]*R[3]+R[6]*R[7]+R[10]*R[11]);
-    const dx = cx-target[0], dy = cy-target[1], dz = cz-target[2];
-    dist = Math.max(Math.hypot(dx, dy, dz), 0.4);
+    const cx = -(R[0]*R[3] + R[4]*R[7] + R[8]*R[11]);
+    const cy = -(R[1]*R[3] + R[5]*R[7] + R[9]*R[11]);
+    const cz = -(R[2]*R[3] + R[6]*R[7] + R[10]*R[11]);
+    const dx = cx - target[0], dy = cy - target[1], dz = cz - target[2];
+    dist = Math.max(Math.hypot(dx, dy, dz), 0.5);
     yaw = Math.atan2(dx, dz);
-    pitch = Math.asin(Math.max(-0.95, Math.min(0.95, -dy/dist)));
+    pitch = Math.asin(Math.max(-0.95, Math.min(0.95, -dy / dist)));
   }
   dirty = true;
 }
@@ -189,8 +187,7 @@ function getVM() {
   const eye = [target[0]+dist*cp*sy, target[1]-dist*sp, target[2]+dist*cp*cy];
   let fx=target[0]-eye[0], fy=target[1]-eye[1], fz=target[2]-eye[2];
   const fn=Math.hypot(fx,fy,fz)||1; fx/=fn; fy/=fn; fz/=fn;
-  let rx=fz, ry=0, rz=-fx;
-  const rn=Math.hypot(rx,ry,rz)||1; rx/=rn; ry/=rn; rz/=rn;
+  let rx=fz, ry=0, rz=-fx; const rn=Math.hypot(rx,ry,rz)||1; rx/=rn; ry/=rn; rz/=rn;
   const dx=fy*rz-fz*ry, dy=fz*rx-fx*rz, dz=fx*ry-fy*rx;
   return new Float32Array([
     rx,dx,fx,0, ry,dy,fy,0, rz,dz,fz,0,
@@ -198,30 +195,19 @@ function getVM() {
   ]);
 }
 
-function loop() {
+function renderLoop() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const W = Math.floor(canvas.clientWidth * dpr), H = Math.floor(canvas.clientHeight * dpr);
+  const W = Math.floor(canvas.clientWidth*dpr), H = Math.floor(canvas.clientHeight*dpr);
   if (canvas.width !== W || canvas.height !== H) { canvas.width=W; canvas.height=H; gl.viewport(0,0,W,H); dirty=true; }
   if (dirty && N > 0) {
     const vm = getVM();
-    let minZ=1e9, maxZ=-1e9;
-    for (let i=0; i<N; i++) {
-      const z = vm[2]*pos[i*3] + vm[6]*pos[i*3+1] + vm[10]*pos[i*3+2] + vm[14];
-      depths[i]=z; if (z>0.05) { if(z<minZ)minZ=z; if(z>maxZ)maxZ=z; }
-    }
-    const span = Math.max(maxZ-minZ, 1e-4);
-    counts.fill(0);
-    for (let i=0; i<N; i++) {
-      const z=depths[i]; const b = z<=0.05 ? 65535 : Math.max(0, Math.min(65534, ((maxZ-z)/span*65534)|0));
-      counts[b]++;
-    }
-    for (let b=1; b<65536; b++) counts[b]+=counts[b-1];
-    for (let i=N-1; i>=0; i--) {
-      const z=depths[i]; const b = z<=0.05 ? 65535 : Math.max(0, Math.min(65534, ((maxZ-z)/span*65534)|0));
-      order[--counts[b]] = i;
-    }
-    for (let j=0; j<N; j++) {
-      const i=order[j];
+    let minZ=1e9, maxZ=-1e9; const m2=vm[2], m6=vm[6], m10=vm[10], m14=vm[14];
+    for (let i=0;i<N;i++){ const z=m2*pos[i*3]+m6*pos[i*3+1]+m10*pos[i*3+2]+m14; depths[i]=z; if(z>0.05){if(z<minZ)minZ=z;if(z>maxZ)maxZ=z;} }
+    const span = Math.max(maxZ-minZ, 1e-4); counts.fill(0);
+    for (let i=0;i<N;i++){ const b=depths[i]<=0.05?65535:Math.max(0,Math.min(65534,((maxZ-depths[i])/span*65534)|0)); counts[b]++; }
+    for (let b=1;b<65536;b++) counts[b]+=counts[b-1];
+    for (let i=N-1;i>=0;i--){ const b=depths[i]<=0.05?65535:Math.max(0,Math.min(65534,((maxZ-depths[i])/span*65534)|0)); order[--counts[b]]=i; }
+    for (let j=0;j<N;j++){ const i=order[j];
       sPos[j*3]=pos[i*3]; sPos[j*3+1]=pos[i*3+1]; sPos[j*3+2]=pos[i*3+2];
       sScale[j*3]=scale[i*3]; sScale[j*3+1]=scale[i*3+1]; sScale[j*3+2]=scale[i*3+2];
       sQuat[j*4]=quat[i*4]; sQuat[j*4+1]=quat[i*4+1]; sQuat[j*4+2]=quat[i*4+2]; sQuat[j*4+3]=quat[i*4+3];
@@ -237,52 +223,87 @@ function loop() {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, N);
     dirty = false;
   }
-  requestAnimationFrame(loop);
+  requestAnimationFrame(renderLoop);
 }
 
-let drag=false, lx=0, ly=0, pinchDist=0;
-canvas.addEventListener("pointerdown", e => { drag=true; lx=e.clientX; ly=e.clientY; canvas.setPointerCapture(e.pointerId); });
-canvas.addEventListener("pointermove", e => {
-  if (!drag) return;
-  yaw -= (e.clientX - lx) * 0.008;
-  pitch = Math.max(-1.4, Math.min(1.4, pitch + (e.clientY - ly) * 0.008));
-  lx = e.clientX; ly = e.clientY; dirty = true;
-});
-canvas.addEventListener("pointerup", () => { drag = false; });
+let tMode = null, lx = 0, ly = 0, lDist = 0;
+canvas.addEventListener("touchstart", e => {
+  e.preventDefault();
+  if (e.touches.length === 1) { tMode = "rot"; lx = e.touches[0].clientX; ly = e.touches[0].clientY; }
+  else if (e.touches.length === 2) { tMode = "pinch"; lDist = Math.hypot(e.touches[0].clientX-e.touches[1].clientX, e.touches[0].clientY-e.touches[1].clientY); }
+}, { passive: false });
 canvas.addEventListener("touchmove", e => {
-  if (e.touches.length === 2) {
-    const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
-    if (pinchDist > 0) { dist = Math.max(0.25, dist * (pinchDist / d)); dirty = true; }
-    pinchDist = d;
+  e.preventDefault();
+  if (tMode === "rot" && e.touches.length === 1) {
+    yaw -= (e.touches[0].clientX - lx) * 0.008;
+    pitch = Math.max(-1.4, Math.min(1.4, pitch + (e.touches[0].clientY - ly) * 0.008));
+    lx = e.touches[0].clientX; ly = e.touches[0].clientY; dirty = true;
+  } else if (tMode === "pinch" && e.touches.length === 2) {
+    const d = Math.hypot(e.touches[0].clientX-e.touches[1].clientX, e.touches[0].clientY-e.touches[1].clientY);
+    dist = Math.max(0.3, dist * (lDist / Math.max(d, 10))); lDist = d; dirty = true;
   }
-}, { passive: true });
-canvas.addEventListener("touchend", () => { pinchDist = 0; });
+}, { passive: false });
+let mDown = false;
+canvas.addEventListener("mousedown", e => { mDown=true; lx=e.clientX; ly=e.clientY; });
+window.addEventListener("mousemove", e => { if(!mDown)return; yaw-=(e.clientX-lx)*0.006; pitch=Math.max(-1.4,Math.min(1.4,pitch+(e.clientY-ly)*0.006)); lx=e.clientX; ly=e.clientY; dirty=true; });
+window.addEventListener("mouseup", () => { mDown=false; });
 
 async function uploadPhoto(file) {
   if (!file) return;
-  const st = document.getElementById("statusTxt");
-  st.textContent = "正在上传并运行 YOLO26 单目深度 + 各向异性 3DGS + 20× 实时压缩...";
+  const status = document.getElementById("statusTxt");
+  status.innerHTML = "⏳ 正在上传并运行 YOLO26 单目深度估计 + 20× 边缘保护压缩...";
   const fd = new FormData();
   fd.append("file", file);
   fd.append("target_mb", document.getElementById("targetMb").value);
   const res = await fetch("/api/mobile_photo_to_3d", { method: "POST", body: fd });
   const d = await res.json();
-  st.innerHTML = `✅ 完成！总耗时 <b>${d.total_time_s}s</b>（深度推理 ${d.depth_infer_ms} ms）<br/>原始等价 <b>${d.orig_mb} MB</b> (${d.orig_gaussians.toLocaleString()} 点) → 压缩后 <b style="color:#4ade80;">${d.compressed_mb} MB (${d.ratio}×)</b>`;
+  status.innerHTML = `✅ 秒建完成！耗时 <b>${d.total_time_s}s</b>（深度 ${d.depth_infer_ms}ms）<br/>体积：<b>${d.orig_mb} MB → ${d.compressed_mb} MB（${d.ratio}×）</b> · 已自动同步至电脑大屏！`;
   const di = document.getElementById("depthImg");
   di.src = "data:image/jpeg;base64," + d.depth_preview_b64; di.style.display = "block";
-  document.getElementById("glHud").textContent = `${d.compressed_mb} MB (${d.ratio}×) · 单指旋转`;
+  document.getElementById("glHud").textContent = `${d.compressed_mb} MB · ${d.compressed_gaussians.toLocaleString()} 高斯`;
   loadPayload(d.meta, d.payload_b64);
 }
 
-async function loadPresetScene(sid) {
-  document.getElementById("glHud").textContent = `正在加载 ${sid}...`;
-  const res = await fetch(`/api/mobile_scene_payload/${sid}?variant_id=ours_full`);
+let vidPoll = null;
+async function uploadVideo(file) {
+  if (!file) return;
+  const status = document.getElementById("statusTxt");
+  status.innerHTML = "⏳ 正在上传环绕小视频，服务器将自动挑帧并实时生长 360° 3DGS...";
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("preset", "fast");
+  fd.append("target_mb", document.getElementById("targetMb").value);
+  fd.append("from_mobile", "true");
+  const res = await fetch("/api/create/from_video", { method: "POST", body: fd });
   const d = await res.json();
-  document.getElementById("glHud").textContent = `${d.scene_id} · ${d.compressed_mb} MB (${d.ratio}×)`;
+  if (vidPoll) clearInterval(vidPoll);
+  vidPoll = setInterval(async () => {
+    const jr = await fetch(`/api/create/job/${d.job_id}`).then(r => r.json());
+    status.innerHTML = `🚀 ${jr.message} (${Math.round((jr.progress||0)*100)}%)`;
+    if (jr.preview_b64) {
+      const di = document.getElementById("depthImg");
+      di.src = "data:image/jpeg;base64," + jr.preview_b64; di.style.display = "block";
+    }
+    if (jr.status === "done") {
+      clearInterval(vidPoll);
+      status.innerHTML = `✅ 360° 视频重建并压缩完成（${jr.orig_mb} MB → <b>${jr.compressed_mb} MB, ${jr.ratio}×</b>），已同步至电脑大屏！`;
+      await loadPresetScene(jr.created_scene_id, "ours_full");
+    } else if (jr.status === "error") {
+      clearInterval(vidPoll);
+    }
+  }, 1200);
+}
+
+async function loadPresetScene(sid, variant="ours_full") {
+  const res = await fetch(`/api/mobile_scene_payload/${sid}?variant_id=${variant}`);
+  if (!res.ok) return;
+  const d = await res.json();
+  document.getElementById("glHud").textContent = `${d.display_name} · ${d.compressed_mb} MB (${d.ratio}×)`;
   loadPayload(d.meta, d.payload_b64);
 }
 
 initGL();
+requestAnimationFrame(renderLoop);
 loadPresetScene("poster_hd");
 </script>
 </body>

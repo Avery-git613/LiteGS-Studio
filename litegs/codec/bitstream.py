@@ -325,9 +325,16 @@ def encode_to_file(
 
 
 def decode_from_file(in_path: str | Path) -> tuple[GaussianModel, dict]:
-    """Decode an independent .mesongs binary file from disk into a GaussianModel."""
-    t0 = time.perf_counter()
+    """Decode an independent .mesongs (v1) or progressive .msgp (v2) binary file from disk."""
     p = Path(in_path)
+    with p.open("rb") as f:
+        head = f.read(5)
+    if head == b"MSGP\x02":
+        from litegs.codec.progressive import decode_progressive_file
+
+        return decode_progressive_file(p, max_layer=2)
+
+    t0 = time.perf_counter()
     with p.open("rb") as f:
         magic = f.read(len(MAGIC))
         if magic != MAGIC:
@@ -395,9 +402,10 @@ def compress_model(
     width: int | None = None,
     height: int | None = None,
     importance: ImportanceResult | None = None,
+    roi_mask: np.ndarray | None = None,
     device: str = "cuda",
 ) -> dict:
-    """End-to-end compression pipeline: importance pruning, optional ILP planning, encoding, optional finetune, disk verification."""
+    """End-to-end compression pipeline: importance pruning, ROI lock, ILP planning, encoding, finetune, verification."""
     cfg = CodecConfig() if config is None else CodecConfig(**asdict(config))
     n_orig = model.num_gaussians
 
@@ -405,6 +413,9 @@ def compress_model(
         importance = compute_importance_scores(
             model, views=train_views, K=K, width=width, height=height, device=device
         )
+
+    has_roi = bool(roi_mask is not None and len(roi_mask) == n_orig and np.any(roi_mask))
+    roi_bool = np.asarray(roi_mask, dtype=bool) if has_roi else np.zeros((n_orig,), dtype=bool)
 
     plan_dict = None
     if target_mb is not None:
@@ -420,28 +431,54 @@ def compress_model(
         cfg.shN_codebook_k = plan.shN_codebook_k
         plan_dict = asdict(plan)
 
-    # 1. Select kept Gaussians
+    # 1. Select kept Gaussians (forcing ROI-locked Gaussians to stay whenever budget permits)
     k_keep = max(min(int(round(n_orig * cfg.prune_keep_ratio)), n_orig), 10)
     if k_keep == n_orig:
         keep_idx = np.arange(n_orig, dtype=np.int64)
+    elif has_roi:
+        scores = (importance.score_ours if cfg.use_edge_protection else importance.score_vanilla).copy()
+        roi_idx = np.where(roi_bool)[0]
+        if len(roi_idx) >= k_keep:
+            sub_s = scores[roi_idx]
+            pick = np.argpartition(sub_s, len(roi_idx) - k_keep)[len(roi_idx) - k_keep :]
+            keep_idx = np.sort(roi_idx[pick]).astype(np.int64)
+        else:
+            rem_k = k_keep - len(roi_idx)
+            non_roi_idx = np.where(~roi_bool)[0]
+            if rem_k > 0 and len(non_roi_idx) > 0:
+                sub_s = scores[non_roi_idx]
+                rem_eff = min(rem_k, len(non_roi_idx))
+                pick = np.argpartition(sub_s, len(non_roi_idx) - rem_eff)[len(non_roi_idx) - rem_eff :]
+                keep_idx = np.sort(np.concatenate([roi_idx, non_roi_idx[pick]])).astype(np.int64)
+            else:
+                keep_idx = np.sort(roi_idx).astype(np.int64)
     elif cfg.use_importance_prune:
         scores = importance.score_ours if cfg.use_edge_protection else importance.score_vanilla
         keep_idx = np.argpartition(scores, n_orig - k_keep)[n_orig - k_keep :]
         keep_idx.sort()
     else:
-        # Naive baseline: opacity-only or uniform random pruning
+        # Naive baseline: uniform random pruning
         rng = np.random.default_rng(cfg.seed)
         keep_idx = np.sort(rng.choice(n_orig, size=k_keep, replace=False))
 
     pruned_model = model.subset(keep_idx)
+    roi_in_kept = roi_bool[keep_idx].copy()
+    eta_kept = importance.eta_salience[keep_idx].copy()
+    s_van_kept = importance.score_vanilla[keep_idx].copy()
+    s_ours_kept = importance.score_ours[keep_idx].copy()
+    if has_roi and np.any(roi_in_kept):
+        eta_kept[roi_in_kept] = 2.0
+        s_max = float(np.max(s_ours_kept)) if len(s_ours_kept) > 0 else 1.0
+        s_ours_kept[roi_in_kept] = s_max * 100.0 + 1.0
+
     pruned_imp = ImportanceResult(
         w_view=importance.w_view[keep_idx],
         w_edge=importance.w_edge[keep_idx],
         curvature=importance.curvature[keep_idx],
         vol_norm=importance.vol_norm[keep_idx],
-        eta_salience=importance.eta_salience[keep_idx],
-        score_vanilla=importance.score_vanilla[keep_idx],
-        score_ours=importance.score_ours[keep_idx],
+        eta_salience=eta_kept,
+        score_vanilla=s_van_kept,
+        score_ours=s_ours_kept,
     )
 
     # 2. Encode to disk; if target_mb was given and overshoot > 2%, tighten cleanly in RD order
@@ -473,10 +510,14 @@ def compress_model(
                 ratio_adj = (budget_bytes / enc_info["total_bytes"]) * 0.95
                 k_sub = max(int(pruned_model.num_gaussians * ratio_adj), 100)
                 scores_sub = pruned_imp.score_ours if cfg.use_edge_protection else pruned_imp.score_vanilla
+                if has_roi and np.any(roi_in_kept):
+                    scores_sub = scores_sub.copy()
+                    scores_sub[roi_in_kept] = float(np.max(scores_sub)) * 100.0 + 1.0
                 sub_idx = np.sort(
                     np.argpartition(scores_sub, pruned_model.num_gaussians - k_sub)[pruned_model.num_gaussians - k_sub :]
                 )
                 pruned_model = pruned_model.subset(sub_idx)
+                roi_in_kept = roi_in_kept[sub_idx]
                 pruned_imp = ImportanceResult(
                     w_view=pruned_imp.w_view[sub_idx],
                     w_edge=pruned_imp.w_edge[sub_idx],
@@ -506,6 +547,7 @@ def compress_model(
         )
         # Re-align importance to Morton-sorted decoded_model order and re-encode updated sh0 + opacities
         order_m, _, _, _, _ = quantize_xyz_morton(pruned_model.means, depth=cfg.octree_depth)
+        roi_in_kept = roi_in_kept[order_m]
         sorted_imp = ImportanceResult(
             w_view=pruned_imp.w_view[order_m],
             w_edge=pruned_imp.w_edge[order_m],
@@ -515,12 +557,14 @@ def compress_model(
             score_vanilla=pruned_imp.score_vanilla[order_m],
             score_ours=pruned_imp.score_ours[order_m],
         )
+        pruned_imp = sorted_imp
         enc_info = encode_to_file(ft_model, cfg, out_path, importance=sorted_imp, device=device)
         decoded_model, dec_meta = decode_from_file(out_path)
     return {
         "orig_gaussians": n_orig,
         "kept_gaussians": pruned_model.num_gaussians,
         "keep_ratio_actual": round(pruned_model.num_gaussians / max(n_orig, 1), 4),
+        "roi_kept_gaussians": int(roi_in_kept.sum()),
         "finetune_time_s": ft_time,
         "plan": plan_dict,
         "config": asdict(cfg),
@@ -528,4 +572,6 @@ def compress_model(
         "decode_time_s": dec_meta["decode_time_s"],
         "decoded_model": decoded_model,
         "keep_mask_orig_indices": keep_idx,
+        "roi_mask_kept": roi_in_kept,
+        "pruned_importance": pruned_imp,
     }

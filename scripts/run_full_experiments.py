@@ -15,9 +15,11 @@ sys.path.insert(0, str(ROOT))
 
 from litegs.codec.bitstream import CodecConfig, compress_model, decode_from_file
 from litegs.codec.importance import compute_importance_scores
+from litegs.codec.progressive import decode_progressive_bytes, encode_progressive_to_file
 from litegs.codec.size_planner import plan_compression_for_budget
 from litegs.codec.transforms import raht_transform
-from litegs.data_utils import load_scene_manifest
+from litegs.creator import build_manifest_from_uncalibrated_images, extract_sharp_frames_from_video, train_3dgs_streaming
+from litegs.data_utils import imread_rgb, load_scene_manifest
 from litegs.experiments.plotting import (
     plot_fig01_architecture,
     plot_fig02_storage_breakdown,
@@ -27,12 +29,18 @@ from litegs.experiments.plotting import (
     plot_fig08_ablation,
     plot_fig09_failure_diagnosis,
     plot_fig10_single_photo_3dgs,
+    plot_fig11_bonsai_and_subject_crop,
+    plot_fig12_roi_foveated,
+    plot_fig13_progressive_streaming,
+    plot_fig14_video_live_growth,
     plot_visual_comparison_grid,
 )
 from litegs.ply_io import GaussianModel, load_ply, save_ply
+from litegs.scene_editor import clean_floaters_sor, select_3d_gaussians_from_2d_box
 from litegs.single_photo_3dgs import MonocularDepthEstimator, depth_to_anisotropic_gaussians
-from litegs.trainer import compute_edge_roi_masks, evaluate_model_on_scene, load_scene_tensors, render_tensors
+from litegs.trainer import compute_edge_roi_masks, eval_image_metrics, evaluate_model_on_scene, load_scene_tensors, render_tensors
 from litegs.web.html_exporter import export_offline_webgl_html
+from litegs.web.video_exporter import export_split_curtain_turntable
 
 
 def _render_u8(model: GaussianModel, viewmat: torch.Tensor, K: torch.Tensor, W: int, H: int) -> np.ndarray:
@@ -282,10 +290,19 @@ def evaluate_scene_suite(
     if scene_key == "poster_hd":
         vis_path = fig_dir / "fig05_poster_text_zoom_comparison.png"
         vis_title = f"Poster 高清场景同等约 20× 体积下多方案重建与细小文字局部放大对比 ({test_item['name']})"
-    else:
+        plot_visual_comparison_grid(vis_title, gt_u8, panels, crop_box, vis_path)
+    elif scene_key == "dozer_hd":
         vis_path = fig_dir / "fig07_scene2_visual_comparison.png"
         vis_title = f"Dozer 360° 复杂三维场景同等高倍压缩多方案视觉与几何边缘对比 ({test_item['name']})"
-    plot_visual_comparison_grid(vis_title, gt_u8, panels, crop_box, vis_path)
+        plot_visual_comparison_grid(vis_title, gt_u8, panels, crop_box, vis_path)
+
+    # Pre-encode 3-layer progressive stream (.msgp) for matched ours_full model
+    prog_info = encode_progressive_to_file(
+        matched_models["ours_full"][0],
+        CodecConfig(mode_name=f"{scene_key}_prog", octree_depth=12, sh0_bits=7, scale_bits=6, euler_bits=6, opacity_bits=6, shN_keep_ratio=0.25, shN_codebook_k=512),
+        comp_dir / f"{scene_key}_ours_prog.msgp",
+        device="cuda",
+    )
 
     # Also save salience / keep-prune distribution figure and storage breakdown for poster_hd
     if scene_key == "poster_hd":
@@ -319,6 +336,7 @@ def evaluate_scene_suite(
         "orig_eval": orig_eval,
         "rd_points": rd_points,
         "matched_summary": {k: v[1] for k, v in matched_models.items()},
+        "progressive_summary": prog_info,
         "offline_html_export": export_info,
     }
 
@@ -481,6 +499,214 @@ def run_single_photo_benchmark(comp_dir: Path, fig_dir: Path) -> dict:
     }
 
 
+def run_v2_feature_benchmarks(comp_dir: Path, fig_dir: Path, scenes_summary: dict) -> dict:
+    """Run quantitative benchmarks for v2.0 features: Bonsai subject crop, ROI lock, progressive TTFF, video creation."""
+    import base64
+    import cv2
+    from gsplat import rasterization
+
+    # 1. Fig 11: Bonsai_HD matched comparison + SOR floater removal & 3D Subject Cropping
+    bonsai_man = load_scene_manifest(ROOT / "data" / "bonsai_hd" / "manifest.json")
+    bonsai_data = load_scene_tensors(bonsai_man, device="cuda")
+    bonsai_orig = load_ply(ROOT / "outputs" / "models" / "bonsai_hd_baseline.ply")
+    tv_b = bonsai_data["test"][0]
+    W_b, H_b = bonsai_data["width"], bonsai_data["height"]
+    gt_b = (tv_b["image"].cpu().numpy() * 255.0).round().clip(0, 255).astype(np.uint8)
+
+    b_cleaned, _, sor_info = clean_floaters_sor(bonsai_orig)
+    box_crop = (0.27, 0.12, 0.73, 0.88)
+    subj_mask = select_3d_gaussians_from_2d_box(
+        b_cleaned, b_cleaned.to_torch("cuda"), tv_b["viewmat"], bonsai_data["K"], W_b, H_b, box_crop, mode="crop_subject"
+    )
+    subj_model = b_cleaned.subset(np.sort(np.where(subj_mask)[0]))
+    subj_res = compress_model(
+        subj_model,
+        comp_dir / "bonsai_cropped_subject.mesongs",
+        config=CodecConfig(mode_name="bonsai_subj", use_edge_protection=True, use_edge_mixed_quant=True),
+        target_mb=0.45,
+        device="cuda",
+    )
+
+    b_van_m, _ = decode_from_file(comp_dir / "bonsai_hd_vanilla_mesongs_tau0.34.mesongs")
+    b_ours_m, _ = decode_from_file(comp_dir / "bonsai_hd_ours_full_tau0.34.mesongs")
+    b_sc = scenes_summary["bonsai_hd"]
+    b_van_pt = b_sc["matched_summary"]["vanilla_mesongs"]
+    b_our_pt = b_sc["matched_summary"]["ours_full"]
+    plot_fig11_bonsai_and_subject_crop(
+        gt_b,
+        _render_u8(bonsai_orig, tv_b["viewmat"], bonsai_data["K"], W_b, H_b),
+        _render_u8(b_van_m, tv_b["viewmat"], bonsai_data["K"], W_b, H_b),
+        _render_u8(b_ours_m, tv_b["viewmat"], bonsai_data["K"], W_b, H_b),
+        _render_u8(subj_res["decoded_model"], tv_b["viewmat"], bonsai_data["K"], W_b, H_b),
+        box_crop,
+        [
+            "真值参考 (GT)",
+            f"原始 PLY ({b_sc['orig_ply_mb']:.1f} MB)\n框选目标主体",
+            f"Vanilla ({b_van_pt['disk_mb']:.2f} MB)\nPSNR {b_van_pt['mean_psnr_db']:.2f} dB",
+            f"本文完整版 ({b_our_pt['disk_mb']:.2f} MB)\nPSNR {b_our_pt['mean_psnr_db']:.2f} dB",
+            f"去噪+抠主体压缩 ({subj_res['encode']['total_mb']:.2f} MB)\n留 {subj_res['kept_gaussians']:,} 点 ({b_sc['orig_ply_mb']/subj_res['encode']['total_mb']:.0f}×)",
+        ],
+        fig_dir / "fig11_bonsai_visual_and_subject_crop.png",
+    )
+
+    # 2. Fig 12: Interactive 3D ROI Foveated Text Protection on Poster_HD under ultra-tight ~0.42 MB budget
+    p_man = load_scene_manifest(ROOT / "data" / "poster_hd" / "manifest.json")
+    p_data = load_scene_tensors(p_man, device="cuda")
+    p_orig = load_ply(ROOT / "outputs" / "models" / "poster_hd_baseline.ply")
+    p_imp = compute_importance_scores(p_orig, views=p_data["train"], K=p_data["K"], width=p_data["width"], height=p_data["height"], device="cuda")
+    tv_p = p_data["test"][0]
+    W_p, H_p = p_data["width"], p_data["height"]
+    gt_p = (tv_p["image"].cpu().numpy() * 255.0).round().clip(0, 255).astype(np.uint8)
+    x0, y0, x1, y1 = _auto_high_edge_crop(gt_p, max(W_p // 3, 96), max(H_p // 4, 96))
+    roi_box_norm = (x0 / float(W_p), y0 / float(H_p), x1 / float(W_p), y1 / float(H_p))
+    roi_mask = select_3d_gaussians_from_2d_box(
+        p_orig, p_orig.to_torch("cuda"), tv_p["viewmat"], p_data["K"], W_p, H_p, roi_box_norm, mode="lock_roi"
+    )
+
+    budget_roi = 0.42
+    res_std = compress_model(
+        p_orig,
+        comp_dir / "poster_roi_bench_std.mesongs",
+        config=CodecConfig(mode_name="std_tight", finetune_steps=120),
+        target_mb=budget_roi,
+        train_views=p_data["train"],
+        K=p_data["K"],
+        width=W_p,
+        height=H_p,
+        importance=p_imp,
+        roi_mask=None,
+        device="cuda",
+    )
+    res_roi = compress_model(
+        p_orig,
+        comp_dir / "poster_roi_bench_locked.mesongs",
+        config=CodecConfig(mode_name="roi_tight", finetune_steps=120),
+        target_mb=budget_roi,
+        train_views=p_data["train"],
+        K=p_data["K"],
+        width=W_p,
+        height=H_p,
+        importance=p_imp,
+        roi_mask=roi_mask,
+        device="cuda",
+    )
+    std_u8 = _render_u8(res_std["decoded_model"], tv_p["viewmat"], p_data["K"], W_p, H_p)
+    roi_u8 = _render_u8(res_roi["decoded_model"], tv_p["viewmat"], p_data["K"], W_p, H_p)
+
+    # Golden highlight render showing depth-gated 3D ROI subset
+    roi_sub = p_orig.subset(np.where(roi_mask)[0]).to_torch("cuda")
+    gold_col = torch.tensor([[1.0, 0.8, 0.12]], dtype=torch.float32, device="cuda").expand(int(roi_mask.sum()), 3)
+    _, a_roi, _ = rasterization(
+        means=roi_sub["means"], quats=roi_sub["quats"], scales=torch.exp(roi_sub["scales"]),
+        opacities=torch.sigmoid(roi_sub["opacities"]), colors=gold_col, viewmats=tv_p["viewmat"][None],
+        Ks=p_data["K"][None], width=W_p, height=H_p, sh_degree=None, packed=False, render_mode="RGB"
+    )
+    a_np = np.clip(a_roi[0, :, :, 0].detach().cpu().numpy(), 0.0, 1.0)
+    roi_vis = np.clip(gt_p.astype(np.float32) * (1.0 - 0.45 * a_np[:, :, None]) + np.array([255, 204, 21])[None, None, :] * (0.45 * a_np[:, :, None]), 0, 255).astype(np.uint8)
+
+    def _box_psnr(im_u8: np.ndarray) -> float:
+        mse = float(np.mean(((im_u8[y0:y1, x0:x1].astype(np.float32) - gt_p[y0:y1, x0:x1].astype(np.float32)) / 255.0) ** 2))
+        return float(10.0 * np.log10(1.0 / max(mse, 1e-12)))
+
+    std_roi_psnr = _box_psnr(std_u8)
+    locked_roi_psnr = _box_psnr(roi_u8)
+    roi_info = {
+        "budget_mb": budget_roi,
+        "roi_count": int(roi_mask.sum()),
+        "std_mb": res_std["encode"]["total_mb"],
+        "roi_mb": res_roi["encode"]["total_mb"],
+        "std_roi_psnr": round(std_roi_psnr, 2),
+        "roi_locked_psnr": round(locked_roi_psnr, 2),
+        "roi_gain_db": round(locked_roi_psnr - std_roi_psnr, 2),
+    }
+    plot_fig12_roi_foveated(gt_p, std_u8, roi_u8, roi_vis, (x0, y0, x1, y1), roi_info, fig_dir / "fig12_interactive_roi_foveated_protection.png")
+
+    # 3. Fig 13: 3-Layer Progressive Streaming & Weak-Net TTFF on Bonsai_HD
+    prog_p = comp_dir / "bonsai_hd_ours_prog.msgp"
+    raw_prog = prog_p.read_bytes()
+    _, meta_full = decode_progressive_bytes(raw_prog, max_layer=2)
+    ends = meta_full["layer_byte_ends"]
+    prog_records, layer_imgs = [], []
+    for li, end_b in enumerate(ends):
+        m_li, dmeta = decode_progressive_bytes(raw_prog[:end_b], max_layer=li)
+        t_li = m_li.to_torch("cuda")
+        img_t = render_tensors(t_li, tv_b["viewmat"], bonsai_data["K"], W_b, H_b, sh_degree=3 if li == 2 else 0)
+        psnr_v = float(eval_image_metrics(img_t, tv_b["image"])["psnr_db"])
+        mb_v = end_b / (1024.0 * 1024.0)
+        prog_records.append(
+            {
+                "layer": li,
+                "bytes": end_b,
+                "mb": round(mb_v, 4),
+                "pct_bytes": round(100.0 * end_b / len(raw_prog), 1),
+                "num_gaussians": m_li.num_gaussians,
+                "decode_ms": dmeta["decode_time_ms"],
+                "psnr_db": round(psnr_v, 2),
+                "ttff_500kbs": round((end_b / 1024.0) / 500.0, 2),
+            }
+        )
+        layer_imgs.append((img_t.cpu().numpy() * 255.0).round().clip(0, 255).astype(np.uint8))
+    plot_fig13_progressive_streaming(prog_records, layer_imgs, fig_dir / "fig13_progressive_streaming_ttff.png")
+
+    # 4. Fig 14: Video Keyframe Extraction + Live 550-step 3DGS Training Growth + Compression
+    vid_p = ROOT / "outputs" / "samples" / "sample_ring_video.mp4"
+    vid_work = ROOT / "outputs" / "created_scenes" / "bench_sample_video"
+    kf_paths, kf_stats = extract_sharp_frames_from_video(vid_p, vid_work / "kf", num_frames=16, max_edge=640)
+    man_v = build_manifest_from_uncalibrated_images(kf_paths, vid_work / "scene", "bench_sample_video", max_edge=640)
+    tr_v = train_3dgs_streaming(man_v["manifest_path"], vid_work / "vid_raw.ply", num_steps=550, device="cuda")
+    vid_model = load_ply(vid_work / "vid_raw.ply")
+    vid_man = load_scene_manifest(man_v["manifest_path"])
+    vid_sdata = load_scene_tensors(vid_man, device="cuda")
+    vid_comp = compress_model(
+        vid_model,
+        comp_dir / "sample_video_compressed.mesongs",
+        config=CodecConfig(mode_name="video_bench", finetune_steps=60),
+        target_mb=1.2,
+        train_views=vid_sdata["train"],
+        K=vid_sdata["K"],
+        width=vid_sdata["width"],
+        height=vid_sdata["height"],
+        device="cuda",
+    )
+    tv_v = vid_sdata["test"][0]
+    vid_comp_u8 = _render_u8(vid_comp["decoded_model"], tv_v["viewmat"], vid_sdata["K"], vid_sdata["width"], vid_sdata["height"])
+
+    def _b64_to_rgb(b64_s: str) -> np.ndarray:
+        arr = np.frombuffer(base64.b64decode(b64_s), dtype=np.uint8)
+        return cv2.cvtColor(cv2.imdecode(arr, cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
+
+    snaps = tr_v["snapshots"]
+    s_early = snaps[min(1, len(snaps) - 1)]
+    s_mid = snaps[len(snaps) // 2]
+    vid_meta = {
+        "num_init_points": man_v["num_init_points"],
+        "num_registered": man_v["num_registered"],
+        "orig_mb": tr_v["ply_mb"],
+        "compressed_mb": vid_comp["encode"]["total_mb"],
+        "ratio": round(tr_v["ply_mb"] / max(vid_comp["encode"]["total_mb"], 1e-4), 1),
+        "train_time_s": tr_v["train_time_s"],
+        "final_psnr_db": tr_v["final_psnr_db"],
+    }
+    plot_fig14_video_live_growth(
+        imread_rgb(kf_paths[0]),
+        [
+            (f"2. Step {s_early['step']} ({s_early['num_gaussians']:,}点)\nPSNR {s_early['psnr_db']:.2f} dB", _b64_to_rgb(s_early["preview_b64"])),
+            (f"3. Step {s_mid['step']} ({s_mid['num_gaussians']:,}点)\nPSNR {s_mid['psnr_db']:.2f} dB", _b64_to_rgb(s_mid["preview_b64"])),
+        ],
+        vid_comp_u8,
+        [{"step": s["step"], "psnr_db": s["psnr_db"]} for s in snaps],
+        vid_meta,
+        fig_dir / "fig14_video_creation_live_growth.png",
+    )
+
+    return {
+        "bonsai_subject_crop": {**sor_info, "cropped_gaussians": subj_res["kept_gaussians"], "cropped_compressed_mb": subj_res["encode"]["total_mb"]},
+        "interactive_roi_protection": roi_info,
+        "progressive_streaming": prog_records,
+        "video_creation": vid_meta,
+    }
+
+
 def main() -> None:
     comp_dir = ROOT / "outputs" / "compressed"
     fig_dir = ROOT / "outputs" / "figures"
@@ -496,14 +722,13 @@ def main() -> None:
     raht_in = np.array([4.0, 8.0, 6.0, 2.0], dtype=np.float32)
     raht_out = raht_transform(raht_in, np.array([0, 1, 2, 3], dtype=np.uint64), num_bits=3)
     ilp_recs = []
-    # Run quick ILP sanity plot on poster_hd
     poster_m = load_ply(ROOT / "outputs" / "models" / "poster_hd_baseline.ply")
     for bgt in [1.5, 2.5, 4.0]:
         r_b = compress_model(poster_m, comp_dir / f"ilp_check_{bgt}.mesongs", target_mb=bgt, device="cuda")
         ilp_recs.append({"budget_mb": bgt, "actual_mb": r_b["encode"]["total_mb"]})
     plot_fig03_unit_tests_sanity(raht_in, raht_out, ilp_recs, fig_dir / "fig03_unit_tests_sanity.png")
 
-    # Main multi-scene RD experiments
+    # Main 3-scene RD experiments
     scenes_summary = {}
     scenes_summary["poster_hd"] = evaluate_scene_suite(
         "poster_hd",
@@ -520,6 +745,13 @@ def main() -> None:
         comp_dir,
         fig_dir,
     )
+    scenes_summary["bonsai_hd"] = evaluate_scene_suite(
+        "bonsai_hd",
+        ROOT / "data" / "bonsai_hd" / "manifest.json",
+        ROOT / "outputs" / "models" / "bonsai_hd_baseline.ply",
+        comp_dir,
+        fig_dir,
+    )
     plot_fig04_rd_curves(scenes_summary, fig_dir / "fig04_rd_curves_multi_scene.png")
 
     # Ablation & Failure Diagnosis
@@ -528,6 +760,44 @@ def main() -> None:
     # Single-photo Depth -> 3DGS -> MesonGS Benchmark
     single_photo_summary = run_single_photo_benchmark(comp_dir, fig_dir)
 
+    # v2.0 Feature Benchmarks (Fig 11-14)
+    v2_bench = run_v2_feature_benchmarks(comp_dir, fig_dir, scenes_summary)
+
+    # Showcase split-curtain turntable video/GIF export benchmark for poster_hd
+    p_man = load_scene_manifest(ROOT / "data" / "poster_hd" / "manifest.json")
+    p_sdata = load_scene_tensors(p_man, device="cuda")
+    p_van, _ = decode_from_file(comp_dir / "poster_hd_vanilla_mesongs_tau0.34.mesongs")
+    p_our, _ = decode_from_file(comp_dir / "poster_hd_ours_full_tau0.34.mesongs")
+    class _StubSt:
+        width = p_sdata["width"]
+        height = p_sdata["height"]
+        K = p_sdata["K"]
+        center = p_our.means.mean(axis=0).astype(np.float32)
+        radius = float(np.percentile(np.linalg.norm(p_our.means - center[None, :], axis=1), 90))
+        default_viewmat = p_sdata["test"][0]["viewmat"].detach().cpu().numpy()
+        scene_data = p_sdata
+        variants = {
+            "vanilla": {"label": "Vanilla MesonGS", "tensors": p_van.to_torch("cuda")},
+            "ours_full": {"label": "Edge-Size-MesonGS", "tensors": p_our.to_torch("cuda")},
+        }
+    def _stub_pose(st, yaw_deg, pitch_deg, zoom, px, py, vidx):
+        R0 = st.default_viewmat[:3, :3]; t0 = st.default_viewmat[:3, 3]; c0 = -R0.T @ t0
+        cy, sy = np.cos(np.deg2rad(yaw_deg)), np.sin(np.deg2rad(yaw_deg))
+        cp, sp = np.cos(np.deg2rad(pitch_deg)), np.sin(np.deg2rad(pitch_deg))
+        Ry = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]], dtype=np.float32)
+        Rx = np.array([[1, 0, 0], [0, cp, -sp], [0, sp, cp]], dtype=np.float32)
+        Rd = R0.T @ (Ry @ Rx) @ R0
+        nc = st.center + (Rd @ (c0 - st.center)) / max(zoom, 0.2)
+        nR = R0 @ Rd.T; vm = np.eye(4, dtype=np.float32); vm[:3, :3] = nR; vm[:3, 3] = -nR @ nc
+        return torch.tensor(vm, dtype=torch.float32, device="cuda")
+
+    vid_exp = export_split_curtain_turntable(
+        _StubSt(), "vanilla", "ours_full", None,
+        ROOT / "outputs" / "exports" / "poster_hd_showcase_compare.mp4",
+        ROOT / "outputs" / "exports" / "poster_hd_showcase_compare.gif",
+        pose_fn=_stub_pose, num_frames=40, fps=16
+    )
+
     full_summary = {
         "gpu": torch.cuda.get_device_name(0),
         "ilp_budget_checks": ilp_recs,
@@ -535,23 +805,31 @@ def main() -> None:
         "ablation": ablation_rows,
         "failure_diagnosis": fail_diag,
         "single_photo_pipeline": single_photo_summary,
+        "v2_benchmarks": v2_bench,
+        "showcase_video_export": vid_exp,
     }
     (metrics_dir / "experiment_summary.json").write_text(
         json.dumps(full_summary, indent=2, ensure_ascii=False), encoding="utf-8"
     )
 
-    # Sync selected showcase figures to assets/ for GitHub README
     for fn in [
         "fig01_pipeline_architecture.png",
         "fig04_rd_curves_multi_scene.png",
         "fig05_poster_text_zoom_comparison.png",
         "fig10_single_photo_depth_3dgs.png",
+        "fig11_bonsai_visual_and_subject_crop.png",
+        "fig12_interactive_roi_foveated_protection.png",
+        "fig13_progressive_streaming_ttff.png",
+        "fig14_video_creation_live_growth.png",
     ]:
         src = fig_dir / fn
         if src.exists():
             shutil.copy2(src, assets_dir / fn)
+    gif_src = ROOT / "outputs" / "exports" / "poster_hd_showcase_compare.gif"
+    if gif_src.exists() and gif_src.stat().st_size < 1.8 * 1024 * 1024:
+        shutil.copy2(gif_src, assets_dir / "showcase_split_curtain.gif")
 
-    print("\n=== ALL FULL EXPERIMENTS & 10 FIGURES COMPLETED ===")
+    print("\n=== ALL 3-SCENE & v2.0 FULL EXPERIMENTS & 14 FIGURES COMPLETED ===")
 
 
 if __name__ == "__main__":

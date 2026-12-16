@@ -339,36 +339,42 @@ def fill_cover_sheet(doc: Document, summary: dict) -> None:
 
     p_sc = summary["scenes"]["poster_hd"]
     d_sc = summary["scenes"]["dozer_hd"]
+    b_sc = summary["scenes"]["bonsai_hd"]
     p_orig_mb = p_sc["orig_ply_mb"]
     d_orig_mb = d_sc["orig_ply_mb"]
+    b_orig_mb = b_sc["orig_ply_mb"]
     p_matched = p_sc["matched_summary"]["ours_full"]
     p_van = p_sc["matched_summary"]["vanilla_mesongs"]
     sp = summary["single_photo_pipeline"]
+    v2b = summary["v2_benchmarks"]
+    prog_recs = v2b["progressive_streaming"]
 
     abstract_paras = [
         (
             "三维高斯泼溅（3D Gaussian Splatting, 3DGS）凭借显式各向异性高斯椭球与可微光栅化实现了高质量实时新视角合成，"
-            f"但其标准存储需为每个高斯保存 62 个单精度浮点属性（248 字节/点），高清场景原始 PLY 文件动辄达 {p_orig_mb:.1f}~{d_orig_mb:.1f} MB，"
+            f"但其标准存储需为每个高斯保存 62 个单精度浮点属性（248 字节/点），高清场景原始 PLY 文件动辄达 {p_orig_mb:.1f}~{b_orig_mb:.1f} MB，"
             "严重制约了网页端即时加载、移动端分享及工程视觉档案远程传输。"
         ),
         (
-            "围绕课程“2D特征匹配→单目深度反投影点云→3DGS重建”主线，本项目设计并完整实现了开源工程 LiteGS-Studio。"
+            "围绕课程“2D特征匹配→单目深度反投影点云→3DGS重建”主线，本项目设计并完整实现了开源全栈系统 LiteGS-Studio v2.0。"
             "首先，系统完整复现了顶会后训练压缩管线 MesonGS（ECCV 2024），涵盖视角贡献度与体积联合剪枝、Morton 八叉树空间排序、"
             "四元数半球规范化与 ZYX 欧拉角降维、八叉树引导正交 RAHT 分层能量紧缩变换、分块任意位宽紧凑比特流打包（1~16 bit）、"
-            "GPU 加速高阶球谐矢量量化（VQ）以及真实写入磁盘的独立 .mesongs 二进制编解码器。"
+            "GPU 加速高阶球谐矢量量化（VQ）以及真实写入磁盘的独立 .mesongs 与嵌入式三层渐进式 .msgp（MSGP v2）二进制编解码器。"
         ),
         (
-            "针对高倍压缩下细小文字与几何锐边模糊及用户难以精确控制文件大小的两大痛点，本文提出两项闭环工程改进："
-            "（1）利用 gsplat 双通道梯度探针精确求取二维图像边缘反投显著度，结合三维 k-NN 协方差本征曲率构造双显著性保护准则与边缘块混合精度量化增强；"
-            "（2）借鉴 SizeGS（ACM MM 2025）建立基于 0-1 整数线性规划（ILP）的目标体积预算比特分配器，并设计冻结量化几何与 VQ 码本的量化感知快速补偿微调。"
+            "针对高倍压缩细节模糊、无法定制重点区域与整包黑屏等待三大痛点，本文提出并实装三项闭环工程改进："
+            "（1）利用 gsplat 双通道梯度探针精确求取二维图像边缘反投显著度，结合三维 k-NN 协方差本征曲率与交互式 2D→3D 深度门控框选 ROI 锁定，"
+            "实现高频文字/重点目标的 100% 留存与最高 12-bit 精度增强；"
+            "（2）借鉴 SizeGS（ACM MM 2025）建立基于 0-1 整数线性规划（ILP）的目标体积预算比特分配器，并设计冻结量化几何与 VQ 码本的量化感知快速补偿微调；"
+            "（3）设计三层不交并前缀可截断渐进码流（MSGP v2）与三层离线 WebGL2 渐进加载器，仅接收首包 L0 即可 0.2 秒级亮屏交互。"
         ),
         (
-            f"在 RTX 5070 平台上对 Poster（270×480）与 Dozer 360°（752×500）两个实拍数据集的定量实验表明：压缩 35×~160× 后，"
-            f"本文方案在同等磁盘体积（如 Poster 约 {p_matched['disk_mb']:.2f} MB 对照 Vanilla {p_van['disk_mb']:.2f} MB）下高频边缘 ROI PSNR 显著提升，"
-            f"Dozer 复杂几何场景 PSNR 稳定优于基线与原版复现。进一步地，系统打通了面向移动端的“单图 YOLO26 深度估计→各向异性 3DGS 构建→20× 以上实时压缩”（全流程 {sp['total_pipeline_s']:.2f} s），"
-            "并建成了支持 100+ FPS 卷帘漫游、4 种诊断视图、现场指定 MB 实时编码、手机扫码拍照联动与零依赖离线 WebGL2 单文件导出的一体化工作台。"
+            f"在 RTX 5070 平台上对 Poster（270×480）、Dozer 360°（752×500）与 Bonsai 360°（780×520）三大公开实拍数据集的定量实验表明：压缩 35×~180× 后，"
+            f"本文方案在同等磁盘体积下全局与高频边缘 ROI PSNR 均全面优于基线与 Vanilla 复现；在极限 {v2b['interactive_roi_protection']['budget_mb']:.2f} MB 预算下锁定 3D ROI 使框选文字 PSNR 再提升 {v2b['interactive_roi_protection']['roi_gain_db']:+.2f} dB；"
+            f"MSGP v2 三层渐进首包 L0（{prog_recs[0]['mb']:.2f} MB，{prog_recs[0]['pct_bytes']:.0f}% 字节）在 500 KB/s 弱网下实现 {prog_recs[0]['ttff_500kbs']:.2f} s 秒开。"
+            f"系统同时集成手机扫码拍照秒建 3D（{sp['total_pipeline_s']:.2f} s）、短视频/多图/外部 PLY 实时生长重建、3D 抠主体精修、空间标签、机位巡游与 MP4/GIF 卷帘对比短片一键导出等全栈能力。"
         ),
-        "关键词：三维高斯泼溅；后训练模型压缩；边缘显著性保护；正交 RAHT；0-1 整数线性规划；WebGL2 交互渲染",
+        "关键词：三维高斯泼溅；后训练模型压缩；边缘与 ROI 显著性保护；正交 RAHT；渐进式前缀流编码；WebGL2 交互工作台",
     ]
     for idx, txt in enumerate(abstract_paras):
         p = body_cell.add_paragraph()
@@ -389,9 +395,12 @@ def build_report(summary: dict) -> None:
     fig_dir = ROOT / "outputs" / "figures"
     p_sc = summary["scenes"]["poster_hd"]
     d_sc = summary["scenes"]["dozer_hd"]
+    b_sc = summary["scenes"]["bonsai_hd"]
     sp = summary["single_photo_pipeline"]
     fd = summary["failure_diagnosis"]
     ab_rows = summary["ablation"]
+    v2b = summary["v2_benchmarks"]
+    vid_exp = summary["showcase_video_export"]
 
     # ==================== Chapter 1 ====================
     b.add_heading("第 1 章  绪论与项目背景", level=1)
@@ -473,8 +482,18 @@ def build_report(summary: dict) -> None:
     )
     b.add_formula("min Σ_{c,k} D_hat_{c,k} x_{c,k},    s.t.  Σ_k x_{c,k} = 1 (∀c),   Σ_{c,k} R_hat_{c,k}(τ) x_{c,k} ≤ B_target - B_hdr")
     b.add_para(
-        "为进一步消除剪枝与整数网格量化引起的投影残差，本文引入冻结态量化感知补偿微调（Quantization-Aware Post-Finetuning）：在确定满足预算的配置并完成几何坐标、尺度、欧拉角及 VQ 高阶球谐码本的量化解码后，锁定上述已量化张量不变，仅针对直流颜色 sh0 与不透明度 opacities 在训练集上执行 120~150 步快速 Adam 优化（约 1 秒），"
-        "最后将更新后的 sh0 与 opacities 经 RAHT 重新量化写入磁盘，彻底杜绝了微调后再量化带来的精度回退。",
+        "最后，系统冻结量化几何与 VQ 码本执行 120~150 步 sh0/opacity 补偿微调（约 1 秒），从根本上避免微调后再量化引入的精度回退。"
+    )
+
+    b.add_heading("2.5 交互式 3D 精修反投影、ROI 硬锁与三层渐进式码流 (MSGP v2)", level=2)
+    b.add_para(
+        "为让工作台真正具备实用三维编辑与弱网流式传输能力，LiteGS-Studio v2.0 在上述编解码闭环之外进一步构建了三项关联技术模块：\n"
+        "（1）k-NN 统计离群去噪（SOR）与 2D→3D 深度门控选区：编码前先基于局部 k=16 近邻距离中位数与绝对中位差（MAD）滤除空中漂浮伪影球；"
+        "用户拖框时借助 gsplat RGB+ED 模式渲染逐像素期望表面深度 D(u,v)，在视锥投影矩形内执行前后景深度门控以精准锁取前景 3D ROI（避免误选墙后背景），"
+        "并在“抠主体”模式下以可见前景重心与视锥尺度拟合三维包围椭球，完整保留前后表面孤立出干净的 3D 主体（如桌面乐高盆栽）；\n"
+        "（2）ROI 硬锁约束压缩：对用户锁定的高斯集合施加留存硬约束及超级显著度 η=2.0，驱动分块量化器自动为其分配最高 12-bit 精度并优先分配高阶球谐码本，其余压缩压力集中挤压至背景区域；\n"
+        "（3）三层不交并前缀可截断渐进编码（MSGP\\x02）：按综合优先级降序将留存高斯拆分为核心骨架首包 L0（15%，轻量位宽且暂免 shN 以极小化首包字节）、边缘结构层 ΔL1（35%）与残差/全局 shN VQ 层 ΔL2（50%），"
+        "三层依次串联写入带精确字节边界偏移头的 .msgp 文件，客户端在流式传输至任意前缀位置时即可独立解码出可用三维场景。",
         last_in_section=True,
     )
 
@@ -543,8 +562,9 @@ def build_report(summary: dict) -> None:
     b.add_heading("4.1 实验环境、数据集与评价指标", level=2)
     b.add_para(
         "全部训练、压缩编解码与渲染测速均在独立隔离的项目 GPU 虚拟环境（Python 3.11 + PyTorch 2.9.1+cu128 + gsplat 1.5.3，NVIDIA GeForce RTX 5070 12 GB）上完成。"
-        "实验选用两个互补的真实多视角实拍场景：（1）Poster_HD（270×480，86 训练 / 14 留出测试视角，含大量细小英文海报文字与高对比漫画边缘，初始稀疏点 12,977，基准训练 6,000 步收敛至 258,654 高斯、61.18 MB PLY）；"
-        "（2）Dozer_HD（752×500，OPENCV_FISHEYE 鱼眼去畸变，87 训练 / 13 留出测试视角，360° 环绕工程车辆复杂曲面与金属高光材质，初始点 165,875，基准训练至 380,863 高斯、90.08 MB PLY）。"
+        f"实验选用三个特性互补的真实多视角实拍场景：（1）Poster_HD（270×480，86 训练 / 14 留出测试视角，含大量细小英文海报文字，基准收敛至 258,654 高斯、{p_sc['orig_ply_mb']:.2f} MB PLY）；"
+        f"（2）Dozer_HD（752×500，OPENCV_FISHEYE 鱼眼去畸变，87 训练 / 13 留出测试视角，360° 工程车辆金属曲面，收敛至 380,863 高斯、{d_sc['orig_ply_mb']:.2f} MB PLY）；"
+        f"（3）Bonsai_HD（Barron et al., CVPR 2022，780×520，85 训练 / 13 测试视角，经典桌面乐高盆栽配杂乱室内房间背景，基准收敛至 {b_sc['orig_eval']['num_gaussians']:,} 高斯、{b_sc['orig_ply_mb']:.2f} MB PLY，极适合验证 3D 抠主体与渐进加载）。"
     )
     b.add_para(
         "除全图平均 PSNR 与 SSIM 外，本文还引入高频边缘 ROI PSNR 指标——利用 Scharr 梯度算子自动提取每张留出测试真值图中梯度幅值前 20% 的边缘/文字像素区域单独核算 PSNR，精准量化高倍压缩对关键视觉细节的保护效果。"
@@ -558,7 +578,7 @@ def build_report(summary: dict) -> None:
 
     # Table 2: Poster_HD & Dozer_HD matched RD table
     rd_rows = []
-    for sc_label, sc in [("Poster_HD (61.18 MB)", p_sc), ("Dozer_HD (90.08 MB)", d_sc)]:
+    for sc_label, sc in [("Poster_HD", p_sc), ("Dozer_HD", d_sc), ("Bonsai_HD", b_sc)]:
         for i in [0, 2, 4]:
             for m_key, m_name in [
                 ("baseline", "朴素基线"),
@@ -568,7 +588,7 @@ def build_report(summary: dict) -> None:
             ]:
                 pt = sc["rd_points"][m_key][i]
                 rd_rows.append([
-                    sc_label if (m_key == "baseline" and i == 0) else sc_label.split()[0],
+                    sc_label,
                     f"{m_name} (#{i+1})",
                     f"{pt['disk_mb']:.2f} MB ({pt['ratio']:.1f}×)",
                     f"{pt['num_gaussians']:,}",
@@ -577,12 +597,12 @@ def build_report(summary: dict) -> None:
                     f"{pt['mean_edge_roi_psnr_db']:.2f}",
                 ])
     b.add_three_line_table(
-        "表 2  双公开实拍场景低/中/高三档代表性压缩工作点定量性能对比（完整五档曲线见图 4）",
+        "表 2  三大公开实拍场景低/中/高三档代表性压缩工作点定量性能对比（完整五档曲线见图 4）",
         ["场景", "方案 (档位)", "真实体积 (压缩比)", "保留高斯", "PSNR (dB)", "SSIM", "EdgeROI PSNR"],
         rd_rows,
-        [1.05, 1.35, 1.15, 0.72, 0.65, 0.62, 0.76],
+        [1.00, 1.35, 1.18, 0.72, 0.65, 0.62, 0.78],
     )
-    b.add_figure(fig_dir / "fig04_rd_curves_multi_scene.png", "图 4  Poster_HD 与 Dozer_HD 全局 PSNR 及高频边缘 ROI PSNR 率失真曲线")
+    b.add_figure(fig_dir / "fig04_rd_curves_multi_scene.png", "图 4  Poster_HD、Dozer_HD 与 Bonsai_HD 三场景全局与高频边缘 ROI 率失真曲线")
 
     b.add_heading("4.3 视觉细节放大、显著性空间分布与复杂曲面对比", level=2)
     b.add_para(
@@ -613,6 +633,28 @@ def build_report(summary: dict) -> None:
     )
     b.add_figure(fig_dir / "fig08_ablation_study.png", "图 8  单变量模块消融定量对比与 0-1 ILP 各通道比特分配结果", last_in_section=True)
 
+    b.add_heading("4.5 三维主体精修抠图与交互式 3D ROI 定向保真实验", level=2)
+    b_crop = v2b["bonsai_subject_crop"]
+    roi_p = v2b["interactive_roi_protection"]
+    b.add_para(
+        f"图 11 验证了在桌面杂乱环境（Bonsai_HD 原始 {b_sc['orig_ply_mb']:.2f} MB）下运行“一键 SOR 清理离群噪点 + 2D→3D 深度门控拉框抠主体”的效果："
+        f"SOR 自动剔除 {b_crop['removed_n']:,} 颗低透明/悬空伪影球，随后单次拉框即精准剥离整张桌面与房间背景，仅留存纯净乐高盆栽主体并压缩至 {b_crop['cropped_compressed_mb']:.2f} MB（留存 {b_crop['cropped_gaussians']:,} 颗高斯，体积缩小逾 350×）。\n"
+        f"图 12 与表 4 进一步检验了交互式 3D ROI 局部保护在极苛刻体积预算（{roi_p['budget_mb']:.2f} MB，压缩约 150×）下的实战效果：深度门控反投影在 Poster_HD 文字区锁定 {roi_p['roi_count']:,} 颗前景高斯后，"
+        f"同等 {roi_p['roi_mb']:.2f} MB 体积下框选文字区 PSNR 从 {roi_p['std_roi_psnr']:.2f} dB 跃升至 {roi_p['roi_locked_psnr']:.2f} dB（净增益 {roi_p['roi_gain_db']:+.2f} dB），验证了定点分配高精度位宽的显著价值。"
+    )
+    roi_tbl_rows = [
+        ["常规无 ROI 锁定", f"{roi_p['std_mb']:.2f} MB", "0 (均匀分配)", f"{roi_p['std_roi_psnr']:.2f} dB", "极限压缩下密排文字出现笔画粘连"],
+        ["本文 3D ROI 金色硬锁", f"{roi_p['roi_mb']:.2f} MB", f"{roi_p['roi_count']:,}", f"{roi_p['roi_locked_psnr']:.2f} dB ({roi_p['roi_gain_db']:+.2f})", "重点框内文字锐利清晰，压缩压往背景"],
+    ]
+    b.add_three_line_table(
+        "表 4  Poster_HD 极限 0.42 MB 预算下交互式 3D ROI 定向保护定量对比",
+        ["压缩策略", "实盘体积", "ROI 锁定高斯", "ROI 局部 PSNR", "主观可读性与工程价值"],
+        roi_tbl_rows,
+        [1.35, 0.85, 1.05, 1.30, 1.65],
+    )
+    b.add_figure(fig_dir / "fig11_bonsai_visual_and_subject_crop.png", "图 11  Bonsai_HD 高倍压缩对比与 SOR 去噪 + 2D→3D 拉框抠出桌面盆栽主体效果")
+    b.add_figure(fig_dir / "fig12_interactive_roi_foveated_protection.png", "图 12  深度门控 3D ROI 金色锁定与极限 0.42 MB 预算下文字局部保真对比", last_in_section=True)
+
     # ==================== Chapter 5 ====================
     b.add_heading("第 5 章  失效边界诊断与单图深度秒建 3D 压缩联动", level=1)
     b.add_heading("5.1 极限压缩退化与高光球谐失真边界诊断", level=2)
@@ -628,7 +670,7 @@ def build_report(summary: dict) -> None:
         ["开启 VQ 高阶球谐补偿", f"{fd['with_shN_vq']['disk_mb']:.2f} MB", f"{fd['with_shN_vq']['psnr_db']:.2f}", f"{fd['with_shN_vq']['ssim']:.4f}", "高光质感与视角一致性明显恢复"],
     ]
     b.add_three_line_table(
-        "表 4  Dozer_HD 失效边界与高阶球谐诊断定量对照",
+        "表 5  Dozer_HD 失效边界与高阶球谐诊断定量对照",
         ["诊断工况", "磁盘体积", "PSNR (dB)", "SSIM", "典型退化现象分析"],
         diag_rows,
         [1.45, 0.85, 0.8, 0.75, 2.35],
@@ -647,7 +689,38 @@ def build_report(summary: dict) -> None:
         f"全流程端到端耗时仅 {sp['total_pipeline_s']:.2f} s，在 ±10° 视差漫游下仍保持连贯自然的立体遮挡效果。",
         last_in_section=True,
     )
-    b.add_figure(fig_dir / "fig10_single_photo_depth_3dgs.png", "图 10  单图输入 -> YOLO26 深度 -> 各向异性 3DGS -> 高倍压缩多视角视差验证", last_in_section=True)
+    b.add_figure(fig_dir / "fig10_single_photo_depth_3dgs.png", "图 10  单图输入 -> YOLO26 深度 -> 各向异性 3DGS -> 高倍压缩多视角视差验证")
+
+    b.add_heading("5.3 三层渐进码流 (MSGP v2) 与短视频抗模糊实时生长重建评测", level=2)
+    prog_recs = v2b["progressive_streaming"]
+    v_meta = v2b["video_creation"]
+    ttff_gain = prog_recs[-1]["ttff_500kbs"] / max(prog_recs[0]["ttff_500kbs"], 0.05)
+    b.add_para(
+        f"图 13 与表 6 展示了对 Bonsai_HD 真实二进制渐进流文件（总长 {prog_recs[-1]['mb']:.2f} MB）分别在 L0/L1/L2 字节边界处真实前缀截断解码的实测结果："
+        f"在 500 KB/s 弱网下，传统整包协议需黑屏等待 {prog_recs[-1]['ttff_500kbs']:.2f} s 方可首帧显示；而 MSGP v2 仅收到 {prog_recs[0]['mb']:.2f} MB（{prog_recs[0]['pct_bytes']:.1f}%）即于 {prog_recs[0]['ttff_500kbs']:.2f} s 秒开"
+        f"（{prog_recs[0]['num_gaussians']:,} 颗核心骨架高斯，PSNR {prog_recs[0]['psnr_db']:.2f} dB），首屏响应提速 {ttff_gain:.1f}×，随后接收 L1/L2 无缝锐化至 {prog_recs[-1]['psnr_db']:.2f} dB。\n"
+        f"图 14 展示了全栈“环绕短视频 -> 3DGS”通道实测：系统采用拉普拉斯方差分段抗模糊挑帧抽取 16 个清晰视角，结合增量 SIFT SfM 与 YOLO26n-depth 多帧比例对齐点云融合获得 {v_meta['num_init_points']:,} 个稠密初始点，"
+        f"仅耗时 {v_meta['train_time_s']:.1f} s 完成 550 步 GPU 流式生长（PSNR 达 {v_meta['final_psnr_db']:.2f} dB）并压缩至 {v_meta['compressed_mb']:.2f} MB（{v_meta['ratio']:.1f}×）。"
+    )
+    prog_tbl_rows = [
+        [
+            f"Layer {r['layer']}",
+            f"{r['mb']:.2f} MB ({r['pct_bytes']:.1f}%)",
+            f"{r['num_gaussians']:,}",
+            f"{r['decode_ms']:.1f} ms",
+            f"{r['psnr_db']:.2f} dB",
+            f"{r['ttff_500kbs']:.2f} s",
+        ]
+        for r in prog_recs
+    ]
+    b.add_three_line_table(
+        "表 6  Bonsai_HD 三层嵌入式渐进码流 (MSGP v2) 真实前缀截断解码与 500 KB/s 弱网到达耗时",
+        ["码流层级", "累计前缀字节 (占比)", "解码高斯数", "CPU 解码耗时", "测试 PSNR", "500KB/s 到达时刻"],
+        prog_tbl_rows,
+        [0.85, 1.35, 0.95, 0.95, 0.95, 1.15],
+    )
+    b.add_figure(fig_dir / "fig13_progressive_streaming_ttff.png", "图 13  MSGP v2 三层渐进码流真实前缀解码画面演化与弱网秒开爬升曲线")
+    b.add_figure(fig_dir / "fig14_video_creation_live_growth.png", "图 14  环绕短视频抗模糊挑帧、SfM+深度融合与 550 步 3DGS 实时生长及压缩全流程", last_in_section=True)
 
     # ==================== Chapter 6 ====================
     b.add_heading("第 6 章  全栈交互展台、手机扫码 H5 与应用场景分析", level=1)
@@ -659,24 +732,32 @@ def build_report(summary: dict) -> None:
         "（3）零依赖离线单文件导出：可将任意压缩模型量化封包（18 字节/点 + zlib）连同自包含 WebGL2 渲染器打包进单个 ~2 MB 静态 .html 文件，脱离 Python 与独立显卡即可在任意电脑或手机浏览器离线 60 FPS 流畅浏览。"
     )
     b.add_para(
-        "经全自动端到端集成测试（tests/test_web_e2e.py）检验，全部 9 组桌面、移动端与离线导出接口均返回 200 OK，导出的离线静态网页经正则扫描确认含零外部 HTTP/HTTPS CDN 链接且文件体积远小于 4 MB，图 11 汇总展示了系统实时渲染的四大诊断视图及扫码交互效果。"
+        "在 v2.0 架构中，全栈交互工作台进一步扩展了五项高可用与高可玩性工程模块：（1）桌面端顶部悬浮式 3D 修图工具栏（✨ 一键清漂浮噪点、✂️ 2D→3D 拉框抠主体、🧽 拉框擦背景、🎯 拉框锁金色保护区、📍 点击贴跟随旋转的 3D 空间标签与 ↩️ 一键还原）；"
+        "（2）全通道三维创作与直播间，支持电脑端拖入环绕短视频（或一键试跑内置样本视频）、多视角照片或任意外部 3DGS/彩色点云 .ply 文件，并在 GPU 切片锁调度下实时直播生长曲线；"
+        "（3）弱网渐进秒开同屏慢放 PK 台，模拟 300~1000 KB/s 网络对比“传统黑屏等待 vs L0→L1→L2 渐进亮屏”；"
+        "（4）3D 关键机位飞行导览与一键导出“360° 轨道+移动蓝线卷帘”对比 MP4/GIF 短片（本次测试导出 40 帧对比片耗时 "
+        f"{vid_exp['render_time_s']:.2f} s，GIF 仅 {vid_exp['gif_kb']:.1f} KB 可直嵌汇报 PPT）；"
+        "（5）手机扫码 H5 页同步新增“录 5~10 秒环绕短视频实时推流建 3D”，而一键导出的单文件离线 .html 升级为原生 L0→L2 三层渐进解压渲染且完整保留 3D 空间标签与机位书签。"
+    )
+    b.add_para(
+        "经升级后全自动端到端集成测试（tests/test_web_e2e.py）检验，全部桌面端编辑/渐进/导片/创作接口及移动端拍照接口均返回 200 OK，导出的渐进离线静态网页经正则扫描确认含零外部 HTTP/HTTPS 链接且体积小于 4 MB，图 15 汇总展示了 LiteGS-Studio v2.0 实测界面视图。"
     )
     api_rows = [
-        ["GET /", "桌面工作台主页", "自由轨道 3D 渲染、卷帘对比与 4 种诊断视图"],
-        ["GET /mobile", "手机扫码 H5 页面", "调用原生相机拍照上传、WebGL2 触控旋转"],
-        ["POST /api/render", "RTX 5070 双视角渲染", "支持 RGB / 高斯椭球 / 绿留红删 / 5×误差热力图"],
-        ["POST /api/compress", "点菜式目标体积压缩", "实时求解 0-1 ILP、写盘 .mesongs 并返回解码指标"],
-        ["POST /api/ablation", "在线单变量消融实验", "实时开关核心算法模块并刷新未见测试集 PSNR"],
-        ["POST /api/export_html", "零依赖离线网页导出", "打包 18B/点量化流与原生 WebGL2 渲染器为单文件"],
-        ["POST /api/mobile_photo_to_3d", "单图深度秒建 3D 压缩", "同进程 GPU YOLO26 深度估计 + 各向异性 3DGS + 压缩"],
+        ["GET / & /mobile", "桌面控制台 & 手机 H5", "自由轨道卷帘、单图拍照 2s 建 3D 与手机拍短视频实时推流"],
+        ["POST /api/render", "RTX 5070 双视角与诊断", "RGB / 高斯椭球 / 绿留红删金锁 / 5×误差热力图 + 3D 标签投影"],
+        ["POST /api/edit/*", "交互式三维精修工具箱", "SOR 自动去噪、2D→3D 拉框抠主体/擦背景/锁金框 ROI 与 3D 标签"],
+        ["POST /api/compress", "点菜定容与双格式落盘", "带 ROI 硬锁的 0-1 ILP 规划，同步写出 .mesongs 与 .msgp 渐进流"],
+        ["POST /api/progressive_pk", "弱网渐进前缀解码 PK", "真实字节截断解码 L0/L1/L2，计算首屏提速与 PSNR 爬升"],
+        ["POST /api/create/*", "视频/多图/外部 PLY 创作", "抗模糊挑帧、SfM+深度融合实时生长直播及外源 PLY 秒导入压缩"],
+        ["POST /api/export_video & _html", "对比短片与离线网页导出", "渲染 360° 卷帘对比 MP4/GIF 短片，导出 L0→L2 渐进无 CDN 静态 HTML"],
     ]
     b.add_three_line_table(
-        "表 5  LiteGS-Studio 全栈交互工作台核心服务端接口与端侧功能清单",
+        "表 7  LiteGS-Studio v2.0 全栈工作台核心接口与交互能力总览",
         ["接口路由", "模块定位", "核心功能与实时交互能力"],
         api_rows,
-        [1.75, 1.55, 2.9],
+        [1.80, 1.50, 2.90],
     )
-    b.add_figure(fig_dir / "fig11_web_studio_overview.png", "图 11  LiteGS-Studio 桌面诊断视图、误差热力图与手机扫码 H5 二维码实测总览")
+    b.add_figure(fig_dir / "fig15_web_studio_v2_overview.png", "图 15  LiteGS-Studio v2.0 桌面精修（含金色 ROI 锁区）、MSGP 首包秒开与手机联动总览")
 
     b.add_heading("6.2 实际应用潜力与自定义多视角一键接入", level=2)
     b.add_para(
@@ -713,6 +794,7 @@ def build_report(summary: dict) -> None:
         "[4] Lv C, Lin W, Zhao B. Approximate Intrinsic Voxel Structure for Point Cloud Simplification[J]. IEEE Transactions on Image Processing, 2021, 30: 7241-7255.",
         "[5] de Queiroz R L, Chou P A. Compression of 3D Point Clouds Using a Region-Adaptive Hierarchical Transform[J]. IEEE Transactions on Image Processing, 2016, 25(8): 3947-3956.",
         "[6] Ye V, Li R, Kerr J, et al. gsplat: An Open-Source Library for Gaussian Splatting[J]. Journal of Machine Learning Research, 2025, 26: 1-17.",
+        "[7] Barron J T, Mildenhall B, Verbin D, et al. Mip-NeRF 360: Unbounded Anti-Aliased Neural Radiance Fields[C]//IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR). 2022: 5470-5479.",
     ]
     for idx, ref in enumerate(refs):
         b.add_para(ref, indent=False, last_in_section=(idx == len(refs) - 1))

@@ -69,9 +69,9 @@ def main() -> None:
     num_pics = len(doc.inline_shapes)
     num_tables = len(doc.tables)
     char_count = sum(len(ch.strip()) for ch in doc_chunks)
-    assert num_pics >= 11, f"Expected >= 11 figures in report, got {num_pics}"
-    assert num_tables >= 5, f"Expected >= 5 tables in report, got {num_tables}"
-    assert char_count >= 9000, f"Expected >= 9000 chars in report, got {char_count}"
+    assert num_pics >= 15, f"Expected >= 15 figures in report, got {num_pics}"
+    assert num_tables >= 7, f"Expected >= 7 tables in report, got {num_tables}"
+    assert char_count >= 10000, f"Expected >= 10000 chars in report, got {char_count}"
     print(
         f"[PASS] Audit 3: Zero forbidden references; Word report verified "
         f"(pics={num_pics}, tables={num_tables}, chars={char_count:,})"
@@ -90,12 +90,16 @@ def main() -> None:
             assert pkg not in out, f"Unexpected package {pkg} in Lab 3 env!"
         print("[PASS] Audit 4: Lab 3 virtual environment is clean (no extra studio packages)")
 
-    # 5. Check experiment summary metrics
+    # 5. Check experiment summary metrics across all 3 scenes and v2.0 benchmarks
     exp_p = ROOT / "outputs" / "metrics" / "experiment_summary.json"
     exp = json.loads(exp_p.read_text(encoding="utf-8"))
+    for s in ["poster_hd", "dozer_hd", "bonsai_hd"]:
+        assert s in exp["scenes"], f"Missing scene {s} in experiment_summary.json"
     sp_t = exp["single_photo_pipeline"]["total_pipeline_s"]
     assert sp_t < 10.0, f"Single-photo pipeline too slow: {sp_t}s"
-    print(f"[PASS] Audit 5: Experiment summary & single-photo pipeline verified ({sp_t:.2f}s < 10s)")
+    assert exp["v2_benchmarks"]["interactive_roi_protection"]["roi_gain_db"] > 0.0
+    assert len(exp["v2_benchmarks"]["progressive_streaming"]) == 3
+    print(f"[PASS] Audit 5: 3-scene & v2.0 benchmarks + single-photo verified ({sp_t:.2f}s < 10s)")
 
 
 if __name__ == "__main__":

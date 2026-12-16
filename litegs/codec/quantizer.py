@@ -91,9 +91,10 @@ def quantize_attribute_blocks(
         return payload, dc_recon.reshape(-1) if squeeze_1d else dc_recon
 
     num_blocks = (m + block_size - 1) // block_size
+    has_super_roi = bool(edge_mixed and salience is not None and np.any(salience[dc_n:] > 1.05))
     b_low = base_bits
     b_mid = base_bits
-    b_high = min(base_bits + 2, 12)
+    b_high = min(base_bits + (4 if has_super_roi else 2), 12)
     tier_bits = (b_low, b_mid, b_high)
 
     if edge_mixed and salience is not None and num_blocks >= 4:
@@ -102,11 +103,17 @@ def quantize_attribute_blocks(
             [float(sal_tail[b * block_size : (b + 1) * block_size].mean()) for b in range(num_blocks)],
             dtype=np.float32,
         )
+        blk_max = np.array(
+            [float(sal_tail[b * block_size : (b + 1) * block_size].max()) for b in range(num_blocks)],
+            dtype=np.float32,
+        )
         q_low = float(np.quantile(blk_sal, 0.40))
         q_high = float(np.quantile(blk_sal, 0.80))
         tiers = np.ones((num_blocks,), dtype=np.uint8)
         tiers[blk_sal <= q_low] = 0
         tiers[blk_sal >= q_high] = 2
+        if has_super_roi:
+            tiers[blk_max > 1.05] = 2
     else:
         tiers = np.ones((num_blocks,), dtype=np.uint8)
 

@@ -1,4 +1,4 @@
-"""Generate 10 publication-grade 300 DPI figures for report and README."""
+"""Generate 14 publication-grade 300 DPI figures for report and README (plus Fig 15 in E2E)."""
 
 from __future__ import annotations
 
@@ -25,31 +25,31 @@ def plot_fig01_architecture(out_path: Path) -> None:
     ax.set_ylim(0, 5.2)
     ax.axis("off")
 
-    ax.text(6.0, 4.88, "LiteGS-Studio 整体架构：边缘保护与目标体积感知 3DGS 编解码闭环", ha="center", va="center", fontsize=14, fontweight="bold")
+    ax.text(6.0, 4.88, "LiteGS-Studio v2.0 整体架构：3D 精修 → 边缘保护渐进编解码 → 跨端创作交互", ha="center", va="center", fontsize=13.5, fontweight="bold")
 
     def box(x, y, w, h, title, body, fc, ec):
         rect = mpatches.FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.08,rounding_size=0.14", facecolor=fc, edgecolor=ec, linewidth=1.6)
         ax.add_patch(rect)
-        ax.text(x + w / 2, y + h - 0.30, title, ha="center", va="center", fontsize=10.5, fontweight="bold", color="#0f172a")
-        ax.text(x + w / 2, y + h / 2 - 0.16, body, ha="center", va="center", fontsize=8.8, color="#1e293b", linespacing=1.45)
+        ax.text(x + w / 2, y + h - 0.28, title, ha="center", va="center", fontsize=10.2, fontweight="bold", color="#0f172a")
+        ax.text(x + w / 2, y + h / 2 - 0.16, body, ha="center", va="center", fontsize=8.4, color="#1e293b", linespacing=1.42)
 
     def arrow(x1, y1, x2, y2):
         ax.annotate("", xy=(x2, y2), xytext=(x1, y1), arrowprops=dict(arrowstyle="-|>,head_width=0.25,head_length=0.45", lw=1.6, color="#334155"))
 
-    # Top encoding pipeline
-    box(0.3, 2.75, 2.1, 1.55, "1. 输入三维高斯场", "标准 59 维 PLY\n或单图深度反投影\n(N = 100k~250k)", "#e0f2fe", "#0284c7")
-    box(2.8, 2.75, 2.35, 1.55, "2. 双显著性评估 [改进1]", "双通道梯度探针 W_edge\n+ 局部 kNN 曲率 kappa\n保护细小文字与几何锐边", "#fef3c7", "#d97706")
-    box(5.55, 2.75, 2.35, 1.55, "3. 0-1 ILP 比特规划 [改进2]", "输入目标体积预算 (MB)\nMILP 求解剪枝率 tau\n与各属性最优位宽分配", "#fce7f3", "#db2777")
-    box(8.3, 2.75, 3.35, 1.55, "4. 变换、量化与真实封包", "Morton 八叉树排序 + 欧拉角降维\n+ 正交 RAHT + 边缘混合位宽打包\n+ GPU shN 矢量量化 -> LZMA .mesongs", "#dcfce7", "#16a34a")
+    # Top pipeline
+    box(0.25, 2.75, 2.25, 1.55, "1. 多源创作 & 3D 精修", "多视角训练 / 短视频抽帧融合\n外部 PLY 导入 / 单图深度转 3D\nSOR 去噪 + 2D→3D 拉框抠主体", "#e0f2fe", "#0284c7")
+    box(2.85, 2.75, 2.40, 1.55, "2. 双显著性 + 3D ROI 锁", "双通道梯度探针 W_edge\n+ 局部曲率 kappa + 框选 ROI\n重点文字/面孔锁死高精度", "#fef3c7", "#d97706")
+    box(5.60, 2.75, 2.35, 1.55, "3. 0-1 ILP 比特规划", "输入目标体积预算 (MB)\nMILP 求解剪枝率 tau 与位宽\n冻结几何 sh0/opa 补偿微调", "#fce7f3", "#db2777")
+    box(8.30, 2.75, 3.45, 1.55, "4. 双模式二进制真实封包", "Morton 差分 + 欧拉角 + 正交 RAHT\n→ .mesongs 单文件 (或 MSGP v2\nL0/L1/L2 三层前缀截断渐进流)", "#dcfce7", "#16a34a")
 
-    arrow(2.45, 3.52, 2.75, 3.52)
-    arrow(5.20, 3.52, 5.50, 3.52)
-    arrow(7.95, 3.52, 8.25, 3.52)
+    arrow(2.55, 3.52, 2.80, 3.52)
+    arrow(5.30, 3.52, 5.55, 3.52)
+    arrow(8.00, 3.52, 8.25, 3.52)
 
-    # Bottom decoding & interactive terminals
-    box(8.3, 0.45, 3.35, 1.55, "5. 独立磁盘解码重建", "仅读取 .mesongs 字节流\n逆量化 -> iRAHT -> 四元数\n100% 重建可渲染高斯场", "#ede9fe", "#7c3aed")
-    box(4.4, 0.45, 3.4, 1.55, "6. 桌面交互工作台 (RTX 5070)", "100+ FPS 实时漫游 · 卷帘对比\n点菜式现场压至指定 MB\n4 种透视诊断模式与单变量消融", "#f1f5f9", "#475569")
-    box(0.3, 0.45, 3.6, 1.55, "7. 手机扫码 H5 与离线导出", "扫码拍 1 张照 -> YOLO26 深度\n-> 20x 实时压缩传回手机 WebGL2\n一键导出零依赖单文件 .html", "#e0e7ff", "#4f46e5")
+    # Bottom decoding & terminals
+    box(8.30, 0.45, 3.45, 1.55, "5. 渐进前缀秒开解码", "只收 L0 首包 (约 15% 字节)\n0.2s 级亮屏交互, L1/L2 无缝锐化\n100% 脱离原模型独立还原", "#ede9fe", "#7c3aed")
+    box(4.35, 0.45, 3.55, 1.55, "6. 桌面交互工作台 & 导览导出", "100+ FPS 卷帘对比 & 金锁透视\n3D 标签随转 + 弱网 PK 台\n一键渲染 360° 卷帘 MP4/GIF 大片", "#f1f5f9", "#475569")
+    box(0.25, 0.45, 3.70, 1.55, "7. 手机 H5 联动 & 离线 HTML", "扫码拍单图(2s)或录环绕短视频\n同步大屏直播 3DGS 实时生长\n导出 L0→L2 渐进离线 .html 网页", "#e0e7ff", "#4f46e5")
 
     arrow(9.97, 2.70, 9.97, 2.08)
     arrow(8.25, 1.22, 7.85, 1.22)
@@ -449,6 +449,145 @@ def plot_fig10_single_photo_3dgs(
     axes[4].axis("off")
 
     fig.suptitle(f"单图秒建 3D 高斯场与 20× 实时压缩闭环验证 ({meta_text})", fontsize=12, fontweight="bold")
+    plt.tight_layout()
+    plt.savefig(out_path, bbox_inches="tight")
+    plt.close(fig)
+
+
+def plot_fig11_bonsai_and_subject_crop(
+    gt_img: np.ndarray,
+    orig_img: np.ndarray,
+    vanilla_img: np.ndarray,
+    ours_img: np.ndarray,
+    cropped_img: np.ndarray,
+    box_norm: tuple[float, float, float, float],
+    labels: list[str],
+    out_path: Path,
+) -> None:
+    configure_cn_plot()
+    fig, axes = plt.subplots(1, 5, figsize=(16.0, 3.8))
+    h, w = gt_img.shape[:2]
+    x0, y0, x1, y1 = int(box_norm[0] * w), int(box_norm[1] * h), int(box_norm[2] * w), int(box_norm[3] * h)
+    imgs = [gt_img, orig_img, vanilla_img, ours_img, cropped_img]
+    for i, (ax, im, lbl) in enumerate(zip(axes, imgs, labels)):
+        ax.imshow(im)
+        if i == 1:
+            rect = mpatches.Rectangle((x0, y0), x1 - x0, y1 - y0, linewidth=2.2, edgecolor="#facc15", facecolor="none", linestyle="--")
+            ax.add_patch(rect)
+        ax.set_title(lbl, fontsize=9.2, fontweight="bold")
+        ax.axis("off")
+    fig.suptitle("Bonsai_HD 桌面场景高倍压缩与「一键 SOR 去噪 + 2D→3D 拉框抠主体」精修实测", fontsize=12.5, fontweight="bold")
+    plt.tight_layout()
+    plt.savefig(out_path, bbox_inches="tight")
+    plt.close(fig)
+
+
+def plot_fig12_roi_foveated(
+    gt_img: np.ndarray,
+    unprotected_img: np.ndarray,
+    roi_locked_img: np.ndarray,
+    roi_vis_img: np.ndarray,
+    crop_box: tuple[int, int, int, int],
+    info_dict: dict,
+    out_path: Path,
+) -> None:
+    configure_cn_plot()
+    x0, y0, x1, y1 = crop_box
+    fig, axes = plt.subplots(2, 4, figsize=(13.6, 7.0))
+    panels = [
+        ("真值参考 (GT) 与目标 ROI", gt_img),
+        ("金色高亮：深度门控锁定的 3D ROI", roi_vis_img),
+        (f"常规极限压缩 ({info_dict['std_mb']:.2f} MB)\nROI PSNR = {info_dict['std_roi_psnr']:.2f} dB", unprotected_img),
+        (f"3D ROI 锁定保护 ({info_dict['roi_mb']:.2f} MB)\nROI PSNR = {info_dict['roi_locked_psnr']:.2f} dB (+{info_dict['roi_gain_db']:.2f} dB)", roi_locked_img),
+    ]
+    for c, (lbl, im) in enumerate(panels):
+        axes[0, c].imshow(im)
+        _draw_zoom_box(axes[0, c], im, crop_box, color="#facc15")
+        axes[0, c].set_title(lbl, fontsize=9.2, fontweight="bold")
+        axes[0, c].axis("off")
+
+        axes[1, c].imshow(im[y0:y1, x0:x1])
+        axes[1, c].set_title("框选区域局部 4× 放大对比", fontsize=8.5)
+        axes[1, c].axis("off")
+    fig.suptitle(
+        f"交互式 3D ROI 局部近无损保护压缩实测 (极限预算 ~{info_dict['budget_mb']:.2f} MB 锁定 {info_dict['roi_count']:,} 颗前景高斯)",
+        fontsize=12.2,
+        fontweight="bold",
+    )
+    plt.tight_layout()
+    plt.savefig(out_path, bbox_inches="tight")
+    plt.close(fig)
+
+
+def plot_fig13_progressive_streaming(prog_records: list[dict], layer_imgs: list[np.ndarray], out_path: Path) -> None:
+    configure_cn_plot()
+    fig, axes = plt.subplots(1, 4, figsize=(15.5, 4.1))
+    for i, (rec, im) in enumerate(zip(prog_records, layer_imgs)):
+        axes[i].imshow(im)
+        axes[i].set_title(
+            f"L{rec['layer']} ({rec['pct_bytes']:.0f}% = {rec['mb']:.2f} MB)\n"
+            f"{rec['num_gaussians']:,} 点 | PSNR {rec['psnr_db']:.2f} dB | {rec['ttff_500kbs']:.2f}s 到达",
+            fontsize=9.2,
+            fontweight="bold",
+        )
+        axes[i].axis("off")
+
+    # Panel 4: Simulated 500 KB/s weak-net TTFF & PSNR climb comparison
+    ax = axes[3]
+    total_mb = prog_records[-1]["mb"]
+    mono_t = prog_records[-1]["ttff_500kbs"]
+    ts = [r["ttff_500kbs"] for r in prog_records]
+    ps = [r["psnr_db"] for r in prog_records]
+    ax.step([0.0, mono_t, mono_t], [0.0, 0.0, ps[-1]], where="post", linestyle="--", color="#f59e0b", linewidth=2.0, label="传统整包 (黑屏干等至 100%)")
+    ax.plot(ts, ps, marker="o", color="#16a34a", linewidth=2.4, markersize=7, label="本文三层渐进流 MSGP v2")
+    for t_v, p_v, r in zip(ts, ps, prog_records):
+        ax.text(t_v + 0.05, p_v - 1.5, f"L{r['layer']}: {p_v:.1f}dB", fontsize=8.5, fontweight="bold", color="#0f172a")
+    ax.set_xlabel("500 KB/s 弱网加载时间 (s)")
+    ax.set_ylabel("可用画面 PSNR (dB)")
+    ax.set_ylim(0, max(ps) + 3.5)
+    ax.set_title(f"弱网首屏响应提速 {mono_t/max(ts[0], 0.05):.1f}×", fontweight="bold")
+    ax.legend(fontsize=8, loc="lower right")
+    ax.grid(True, linestyle="--", alpha=0.4)
+
+    fig.suptitle("嵌入式三层渐进式码流 (MSGP v2) 真实前缀截断解码与弱网秒开验证", fontsize=12.5, fontweight="bold")
+    plt.tight_layout()
+    plt.savefig(out_path, bbox_inches="tight")
+    plt.close(fig)
+
+
+def plot_fig14_video_live_growth(
+    keyframe_img: np.ndarray,
+    growth_imgs: list[tuple[str, np.ndarray]],
+    compressed_img: np.ndarray,
+    psnr_hist: list[dict],
+    vid_meta: dict,
+    out_path: Path,
+) -> None:
+    configure_cn_plot()
+    fig, axes = plt.subplots(1, 5, figsize=(16.0, 3.7))
+    axes[0].imshow(keyframe_img)
+    axes[0].set_title(f"1. 抗模糊抽取关键帧\n(16 帧 SfM+深度融合 {vid_meta['num_init_points']:,}点)", fontsize=8.8, fontweight="bold")
+    axes[0].axis("off")
+
+    for idx, (lbl, im) in enumerate(growth_imgs[:2]):
+        axes[idx + 1].imshow(im)
+        axes[idx + 1].set_title(lbl, fontsize=8.8, fontweight="bold")
+        axes[idx + 1].axis("off")
+
+    axes[3].imshow(compressed_img)
+    axes[3].set_title(f"4. 实时压缩 ({vid_meta['compressed_mb']:.2f} MB, {vid_meta['ratio']:.1f}×)\n最终 PSNR {vid_meta['final_psnr_db']:.2f} dB", fontsize=8.8, fontweight="bold")
+    axes[3].axis("off")
+
+    ax = axes[4]
+    steps = [p["step"] for p in psnr_hist]
+    psnrs = [p["psnr_db"] for p in psnr_hist]
+    ax.plot(steps, psnrs, marker="o", color="#0284c7", linewidth=2.0, markersize=4.5)
+    ax.set_xlabel("GPU 训练迭代步数")
+    ax.set_ylabel("测试视角 PSNR (dB)")
+    ax.set_title(f"5. 实时生长曲线 ({vid_meta['train_time_s']:.1f}s)", fontsize=9.2, fontweight="bold")
+    ax.grid(True, linestyle="--", alpha=0.4)
+
+    fig.suptitle(f"环绕短视频全流程实时生长建 3DGS 与压缩验证 (抗模糊挑帧 → SfM+深度融合 → {vid_meta['ratio']:.1f}× 压缩)", fontsize=12.2, fontweight="bold")
     plt.tight_layout()
     plt.savefig(out_path, bbox_inches="tight")
     plt.close(fig)

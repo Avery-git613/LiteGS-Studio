@@ -1,4 +1,4 @@
-"""Train baseline 3DGS models for poster_hd and dozer_hd on RTX 5070."""
+"""Train baseline 3DGS models for poster_hd, dozer_hd, and figurines_hd (or fallback) on RTX 5070."""
 
 from __future__ import annotations
 
@@ -19,33 +19,32 @@ def main() -> None:
 
     out_dir = ROOT / "outputs" / "models"
     out_dir.mkdir(parents=True, exist_ok=True)
+    summary_path = out_dir / "baselines_summary.json"
+    results = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.exists() else {}
 
-    poster_manifest = ROOT / "data" / "poster_hd" / "manifest.json"
-    dozer_manifest = ROOT / "data" / "dozer_hd" / "manifest.json"
-
-    results = {}
-    if poster_manifest.exists():
-        results["poster_hd"] = train_3dgs_scene(
-            manifest_path=poster_manifest,
-            out_ply_path=out_dir / "poster_hd_baseline.ply",
+    specs = [
+        ("poster_hd", 50000, 0.0002),
+        ("dozer_hd", 60000, 0.00025),
+        ("bonsai_hd", 60000, 0.00022),
+    ]
+    for scene_key, max_pts, grow_grad in specs:
+        manifest_p = ROOT / "data" / scene_key / "manifest.json"
+        ply_p = out_dir / f"{scene_key}_baseline.ply"
+        if not manifest_p.exists():
+            continue
+        if ply_p.exists() and scene_key in results:
+            print(f"[Skip] {scene_key} baseline already trained: {ply_p}")
+            continue
+        results[scene_key] = train_3dgs_scene(
+            manifest_path=manifest_p,
+            out_ply_path=ply_p,
             num_steps=6000,
-            max_init_points=50000,
-            grow_grad2d=0.0002,
+            max_init_points=max_pts,
+            grow_grad2d=grow_grad,
             seed=42,
         )
-    if dozer_manifest.exists():
-        results["dozer_hd"] = train_3dgs_scene(
-            manifest_path=dozer_manifest,
-            out_ply_path=out_dir / "dozer_hd_baseline.ply",
-            num_steps=6000,
-            max_init_points=60000,
-            grow_grad2d=0.00025,
-            seed=42,
-        )
 
-    (out_dir / "baselines_summary.json").write_text(
-        json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8"
-    )
+    summary_path.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
     print("\n=== Baseline Training Complete ===")
     for k, v in results.items():
         ev = v["final_eval"]

@@ -117,36 +117,110 @@ def save_ply(model: GaussianModel, path: str | Path) -> int:
     return int(out_path.stat().st_size)
 
 
+_PLY_DTYPE_MAP = {
+    "float": "<f4",
+    "float32": "<f4",
+    "double": "<f8",
+    "float64": "<f8",
+    "uchar": "u1",
+    "uint8": "u1",
+    "char": "i1",
+    "int8": "i1",
+    "short": "<i2",
+    "int16": "<i2",
+    "ushort": "<u2",
+    "uint16": "<u2",
+    "int": "<i4",
+    "int32": "<i4",
+    "uint": "<u4",
+    "uint32": "<u4",
+}
+
+
 def load_ply(path: str | Path) -> GaussianModel:
-    """Load a standard Inria binary little-endian 3DGS PLY file."""
+    """Load any standard 3DGS PLY or colored point-cloud PLY (binary_little_endian or ascii)."""
     p = Path(path)
-    prop_names: list[str] = []
+    props: list[tuple[str, str]] = []
     num_vertices = 0
+    is_ascii = False
+    in_vertex = False
     with p.open("rb") as f:
         while True:
-            line = f.readline().decode("ascii").strip()
-            if line.startswith("element vertex"):
-                num_vertices = int(line.split()[-1])
-            elif line.startswith("property float"):
-                prop_names.append(line.split()[-1])
+            raw_line = f.readline()
+            if not raw_line:
+                raise EOFError(f"Missing end_header in PLY: {p}")
+            line = raw_line.decode("ascii", errors="ignore").strip()
+            if line.startswith("format "):
+                is_ascii = "ascii" in line
+            elif line.startswith("element "):
+                parts = line.split()
+                in_vertex = len(parts) >= 3 and parts[1] == "vertex"
+                if in_vertex:
+                    num_vertices = int(parts[2])
+            elif line.startswith("property ") and in_vertex:
+                parts = line.split()
+                if len(parts) >= 3 and parts[1] != "list":
+                    dt = _PLY_DTYPE_MAP.get(parts[1], "<f4")
+                    props.append((parts[2], dt))
             elif line == "end_header":
                 break
-        dtype = np.dtype([(name, "<f4") for name in prop_names])
-        arr = np.fromfile(f, dtype=dtype, count=num_vertices)
+        if is_ascii:
+            txt = f.read().decode("utf-8", errors="ignore")
+            rows = np.loadtxt(txt.splitlines()[:num_vertices], dtype=np.float32)
+            if rows.ndim == 1:
+                rows = rows[None, :]
+            names = [n for n, _ in props]
+            arr = {n: rows[:, idx] for idx, n in enumerate(names)}
+        else:
+            dtype = np.dtype(props)
+            raw_arr = np.fromfile(f, dtype=dtype, count=num_vertices)
+            arr = {n: raw_arr[n] for n in raw_arr.dtype.names}
 
     means = np.column_stack([arr["x"], arr["y"], arr["z"]]).astype(np.float32)
-    sh0 = np.column_stack([arr["f_dc_0"], arr["f_dc_1"], arr["f_dc_2"]]).reshape(num_vertices, 1, 3).astype(np.float32)
 
-    rest_cols = [f"f_rest_{i}" for i in range(45)]
-    if all(c in arr.dtype.names for c in rest_cols):
-        shN_cm = np.column_stack([arr[c] for c in rest_cols]).reshape(num_vertices, 3, 15)
+    if all(c in arr for c in ("f_dc_0", "f_dc_1", "f_dc_2")):
+        sh0 = np.column_stack([arr["f_dc_0"], arr["f_dc_1"], arr["f_dc_2"]]).reshape(num_vertices, 1, 3).astype(np.float32)
+    elif all(c in arr for c in ("red", "green", "blue")):
+        rgb = np.column_stack([arr["red"], arr["green"], arr["blue"]]).astype(np.float32)
+        if float(np.max(rgb)) > 1.5:
+            rgb = rgb / 255.0
+        sh0 = ((rgb - 0.5) / C0).reshape(num_vertices, 1, 3).astype(np.float32)
+    else:
+        sh0 = np.zeros((num_vertices, 1, 3), dtype=np.float32)
+
+    present_rest = [f"f_rest_{i}" for i in range(45) if f"f_rest_{i}" in arr]
+    if len(present_rest) == 45:
+        shN_cm = np.column_stack([arr[c] for c in present_rest]).reshape(num_vertices, 3, 15)
+        shN = np.transpose(shN_cm, (0, 2, 1)).astype(np.float32)
+    elif len(present_rest) in (9, 24):
+        deg_coeffs = len(present_rest) // 3
+        shN_cm = np.zeros((num_vertices, 3, 15), dtype=np.float32)
+        sub_cm = np.column_stack([arr[c] for c in present_rest]).reshape(num_vertices, 3, deg_coeffs)
+        shN_cm[:, :, :deg_coeffs] = sub_cm
         shN = np.transpose(shN_cm, (0, 2, 1)).astype(np.float32)
     else:
         shN = np.zeros((num_vertices, 15, 3), dtype=np.float32)
 
-    opacities = arr["opacity"].astype(np.float32).reshape(-1)
-    scales = np.column_stack([arr["scale_0"], arr["scale_1"], arr["scale_2"]]).astype(np.float32)
-    quats = np.column_stack([arr["rot_0"], arr["rot_1"], arr["rot_2"], arr["rot_3"]]).astype(np.float32)
+    if "opacity" in arr:
+        opacities = arr["opacity"].astype(np.float32).reshape(-1)
+    else:
+        opacities = np.full((num_vertices,), float(np.log(0.85 / 0.15)), dtype=np.float32)
+
+    if all(c in arr for c in ("scale_0", "scale_1", "scale_2")):
+        scales = np.column_stack([arr["scale_0"], arr["scale_1"], arr["scale_2"]]).astype(np.float32)
+    else:
+        from scipy.spatial import cKDTree
+
+        tree = cKDTree(means)
+        dists, _ = tree.query(means, k=min(4, max(num_vertices, 1)))
+        mean_d = np.clip(np.mean(dists[:, 1:], axis=1) if dists.ndim == 2 and dists.shape[1] > 1 else np.full((num_vertices,), 0.01), 1e-4, 0.25)
+        scales = np.log(mean_d)[:, None].repeat(3, axis=1).astype(np.float32)
+
+    if all(c in arr for c in ("rot_0", "rot_1", "rot_2", "rot_3")):
+        quats = np.column_stack([arr["rot_0"], arr["rot_1"], arr["rot_2"], arr["rot_3"]]).astype(np.float32)
+    else:
+        quats = np.zeros((num_vertices, 4), dtype=np.float32)
+        quats[:, 0] = 1.0
     norms = np.linalg.norm(quats, axis=1, keepdims=True)
     quats = quats / np.maximum(norms, 1e-8)
 
