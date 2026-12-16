@@ -372,7 +372,7 @@ def fill_cover_sheet(doc: Document, summary: dict) -> None:
             f"在 RTX 5070 平台上对 Poster（270×480）、Dozer 360°（752×500）与 Bonsai 360°（780×520）三大公开实拍数据集的定量实验表明：压缩 35×~180× 后，"
             f"本文方案在同等磁盘体积下全局与高频边缘 ROI PSNR 均全面优于基线与 Vanilla 复现；在极限 {v2b['interactive_roi_protection']['budget_mb']:.2f} MB 预算下锁定 3D ROI 使框选文字 PSNR 再提升 {v2b['interactive_roi_protection']['roi_gain_db']:+.2f} dB；"
             f"MSGP v2 三层渐进首包 L0（{prog_recs[0]['mb']:.2f} MB，{prog_recs[0]['pct_bytes']:.0f}% 字节）在 500 KB/s 弱网下实现 {prog_recs[0]['ttff_500kbs']:.2f} s 秒开。"
-            f"系统同时集成手机扫码拍照秒建 3D（{sp['total_pipeline_s']:.2f} s）、短视频/多图/外部 PLY 实时生长重建、3D 抠主体精修、空间标签、机位巡游与 MP4/GIF 卷帘对比短片一键导出等全栈能力。"
+            f"系统同时集成手机扫码拍照秒建 3D（{sp['total_pipeline_s']:.2f} s）、短视频/多图/外部 PLY 实时生长重建、3D 抠主体精修、空间标签、机位巡游与 MP4/GIF 卷帘对比短片一键导出等全栈能力。本项目完整源码与交互工作台已开源于 https://github.com/Avery-git613/LiteGS-Studio。"
         ),
         "关键词：三维高斯泼溅；后训练模型压缩；边缘与 ROI 显著性保护；正交 RAHT；渐进式前缀流编码；WebGL2 交互工作台",
     ]
@@ -782,7 +782,7 @@ def build_report(summary: dict) -> None:
     b.add_para(
         "通过本次期末大作业的完整实践，我系统打通了从三维多视图几何、可微高斯光栅化、空间填充曲线（Morton）与分层小波变换（RAHT）、组合优化比特分配到 GPU/WebGL2 全栈部署的完整知识链路。"
         "最大的体会是：优秀的视觉算法不仅需要数学直觉（如半球规范化消除四元数跳变、正交性保证能量守恒），更离不开严密的手算级单元测试与对照诊断实验来暴露隐蔽缺陷。"
-        "未来工作可进一步结合语义分割掩膜实现按目标重要性差异化保真压缩，并探索多时相三维场景的增量差分更新编码。",
+        "未来工作可进一步结合语义分割掩膜实现按目标重要性差异化保真压缩，并探索多时相三维场景的增量差分更新编码。本项目完整源码与交互工作台已开源于 https://github.com/Avery-git613/LiteGS-Studio。",
         last_in_section=True,
     )
 

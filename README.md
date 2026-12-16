@@ -6,6 +6,7 @@
 [![Python 3.11](https://img.shields.io/badge/Python-3.11-blue.svg)](https://www.python.org/)
 [![PyTorch CUDA 12.8](https://img.shields.io/badge/PyTorch-2.9.1%2Bcu128-ee4c2c.svg)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![GitHub Repo](https://img.shields.io/badge/GitHub-Avery--git613%2FLiteGS--Studio-181717?logo=github)](https://github.com/Avery-git613/LiteGS-Studio)
 
 LiteGS-Studio v2.0 在 **3DGS 后训练真实二进制压缩**（*MesonGS, ECCV 2024*）与 **0-1 ILP 定容规划**（*SizeGS, ACM MM 2025*）的基础上，升级构建为覆盖 **多通道三维创作 → 交互式 3D 精修 → ROI 硬锁渐进压缩 → 跨端秒开与对比视频交付** 的全栈三维视觉工作台。
 
@@ -89,6 +90,11 @@ LiteGS-Studio/
 ---
 
 ## 快速开始
+
+```bash
+git clone https://github.com/Avery-git613/LiteGS-Studio.git
+cd LiteGS-Studio
+```
 
 ### 1. 一键启动完整交互工作台
 
