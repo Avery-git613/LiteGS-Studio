@@ -1,0 +1,26 @@
+# Virtual environments & caches
+.venv/
+.mpl_config/
+.tools/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+build/
+dist/
+
+# Large datasets, model weights, and generated binary artifacts
+data/
+weights/*.pt
+weights/*.pth
+outputs/
+*.ply
+*.mesongs
+*.npz
+*.bin
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

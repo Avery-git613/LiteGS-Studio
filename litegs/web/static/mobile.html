@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>LiteGS-Studio 手机扫码随手拍 3D 体验</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #070b14; color: #e2e8f0; font-family: system-ui, -apple-system, "Microsoft YaHei", sans-serif; min-height: 100vh; display: flex; flex-direction: column; }
+  header { padding: 12px 16px; background: #0f172a; border-bottom: 1px solid rgba(148,163,184,0.2); display: flex; justify-content: space-between; align-items: center; }
+  header h1 { font-size: 16px; color: #38bdf8; }
+  .wrap { padding: 14px; display: flex; flex-direction: column; gap: 12px; max-width: 560px; margin: 0 auto; width: 100%; }
+  .card { background: #131c31; border: 1px solid rgba(148,163,184,0.2); border-radius: 14px; padding: 14px; }
+  .card h2 { font-size: 14px; color: #7dd3fc; margin-bottom: 8px; }
+  .cam-btn {
+    display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 13px;
+    border-radius: 12px; background: linear-gradient(135deg, #0284c7, #4f46e5); color: #fff;
+    font-size: 15px; font-weight: 700; cursor: pointer; border: none; text-align: center;
+  }
+  .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .btn-sm { background: #1e293b; color: #e2e8f0; border: 1px solid rgba(148,163,184,0.25); border-radius: 10px; padding: 9px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  select { width: 100%; background: #070b14; color: #e2e8f0; border: 1px solid rgba(148,163,184,0.25); border-radius: 8px; padding: 8px; font-size: 13px; margin-bottom: 10px; }
+  .gl-wrap { position: relative; width: 100%; height: 340px; border-radius: 12px; overflow: hidden; background: #04070e; border: 1px solid rgba(56,189,248,0.35); }
+  canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+  .gl-hud { position: absolute; top: 8px; left: 8px; background: rgba(15,23,42,0.8); padding: 4px 10px; border-radius: 999px; font-size: 11px; color: #7dd3fc; pointer-events: none; }
+  .stats { font-size: 12.5px; line-height: 1.6; color: #cbd5e1; margin-top: 8px; }
+  #depthImg { width: 100%; max-height: 180px; object-fit: contain; border-radius: 8px; margin-top: 8px; display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>LiteGS-Studio 随手拍 3D</h1>
+  <span style="font-size:11.5px;color:#94a3b8;">手机端 H5 轻应用</span>
+</header>
+
+<div class="wrap">
+  <div class="card">
+    <h2>1. 现场拍一张照 -> 秒建并压缩 20× 三维高斯</h2>
+    <label style="font-size:12px;color:#94a3b8;display:block;margin-bottom:4px;">目标压缩预算（手机秒传）</label>
+    <select id="targetMb">
+      <option value="1.0">极限极速版 (1.0 MB)</option>
+      <option value="1.5" selected>均衡推荐版 (1.5 MB)</option>
+      <option value="2.5">高清细节版 (2.5 MB)</option>
+    </select>
+    <label class="cam-btn">
+      📷 立即拍照 / 选图生成 3D 高斯
+      <input type="file" id="photoInput" accept="image/*" capture="environment" style="display:none;" onchange="uploadPhoto(this.files[0])" />
+    </label>
+    <div id="statusTxt" class="stats">等待拍照上传（系统将自动运行单目深度估计、各向异性 3D 高斯构造与 20× 边缘保护压缩，并同步推送至讲台大屏）。</div>
+    <img id="depthImg" alt="Depth preview" />
+  </div>
+
+  <div class="card">
+    <h2>2. 手机触控 3D 交互视口 (WebGL2 实时渲染)</h2>
+    <div class="gl-wrap">
+      <canvas id="gl"></canvas>
+      <div class="gl-hud" id="glHud">单指旋转 · 双指缩放</div>
+    </div>
+    <div class="btn-row">
+      <button class="btn-sm" onclick="loadPresetScene('poster_hd')">秒开压缩后 Poster (360°)</button>
+      <button class="btn-sm" onclick="loadPresetScene('dozer_hd')">秒开压缩后 Dozer (360°)</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("gl");
+const gl = canvas.getContext("webgl2", { antialias: false, alpha: false });
+let prog, vao, bPos, bScale, bQuat, bCol, uView, uCam;
+let N = 0, pos, scale, quat, color, sPos, sScale, sQuat, sCol, depths, counts, order;
+let yaw = 0, pitch = 0, dist = 2.0, target = [0, 0, 1.5], dirty = false, META = null;
+
+function initGL() {
+  const vsSrc = `#version 300 es
+  layout(location=0) in vec2 a_quad;
+  layout(location=1) in vec3 a_pos;
+  layout(location=2) in vec3 a_scale;
+  layout(location=3) in vec4 a_quat;
+  layout(location=4) in vec4 a_color;
+  uniform mat4 u_view; uniform vec4 u_cam;
+  out vec2 v_uv; out vec4 v_col;
+  void main() {
+    vec4 pc = u_view * vec4(a_pos, 1.0);
+    if (pc.z <= 0.1) { gl_Position = vec4(2.0,2.0,2.0,1.0); return; }
+    float fx = u_cam.x, fy = u_cam.y, W = u_cam.z, H = u_cam.w;
+    float w=a_quat.x, x=a_quat.y, y=a_quat.z, z=a_quat.w;
+    mat3 R = mat3(
+      1.0-2.0*(y*y+z*z), 2.0*(x*y+w*z),     2.0*(x*z-w*y),
+      2.0*(x*y-w*z),     1.0-2.0*(x*x+z*z), 2.0*(y*z+w*x),
+      2.0*(x*z+w*y),     2.0*(y*z-w*x),     1.0-2.0*(x*x+y*y)
+    );
+    mat3 S = mat3(a_scale.x,0,0, 0,a_scale.y,0, 0,0,a_scale.z);
+    mat3 M = mat3(u_view) * R * S;
+    mat3 cov3 = M * transpose(M);
+    float iz = 1.0 / pc.z, iz2 = iz * iz;
+    mat3 J = mat3(fx*iz,0,0, 0,fy*iz,0, -fx*pc.x*iz2,-fy*pc.y*iz2,0);
+    mat3 T = J * cov3 * transpose(J);
+    float a=T[0][0]+0.3, b=T[0][1], c=T[1][1]+0.3;
+    float mid = 0.5*(a+c), disc = sqrt(max(0.05, mid*mid - (a*c-b*b)));
+    float l1 = mid + disc, l2 = max(0.05, mid - disc);
+    vec2 v1 = (abs(b)>1e-6 || a<c) ? normalize(vec2(b, l1-a)) : vec2(1.0, 0.0);
+    if (length(v1)<0.5) v1 = vec2(1.0, 0.0);
+    vec2 v2 = vec2(-v1.y, v1.x);
+    float r1 = min(3.0*sqrt(l1), 80.0), r2 = min(3.0*sqrt(l2), 80.0);
+    float u = fx*pc.x*iz + W*0.5, v = fy*pc.y*iz + H*0.5;
+    vec2 ndc = vec2(2.0*u/W - 1.0, 1.0 - 2.0*v/H);
+    vec2 off = a_quad.x*v1*r1 + a_quad.y*v2*r2;
+    gl_Position = vec4(ndc + vec2(2.0*off.x/W, -2.0*off.y/H), 0.0, 1.0);
+    v_uv = a_quad * 3.0; v_col = a_color;
+  }`;
+  const fsSrc = `#version 300 es
+  precision mediump float;
+  in vec2 v_uv; in vec4 v_col; out vec4 outColor;
+  void main() {
+    float r2 = dot(v_uv, v_uv); if (r2 > 9.0) discard;
+    float a = min(0.99, v_col.a * exp(-0.5 * r2)); if (a < 0.004) discard;
+    outColor = vec4(v_col.rgb, a);
+  }`;
+  const mkS = (t, s) => { const sh=gl.createShader(t); gl.shaderSource(sh,s); gl.compileShader(sh); return sh; };
+  prog = gl.createProgram();
+  gl.attachShader(prog, mkS(gl.VERTEX_SHADER, vsSrc));
+  gl.attachShader(prog, mkS(gl.FRAGMENT_SHADER, fsSrc));
+  gl.linkProgram(prog); gl.useProgram(prog);
+  vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const qb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, qb);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,1,1]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  const mkB = (loc, sz) => {
+    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, sz, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(loc, 1); return b;
+  };
+  bPos = mkB(1, 3); bScale = mkB(2, 3); bQuat = mkB(3, 4); bCol = mkB(4, 4);
+  uView = gl.getUniformLocation(prog, "u_view"); uCam = gl.getUniformLocation(prog, "u_cam");
+  counts = new Int32Array(65536);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.clearColor(0.016, 0.027, 0.055, 1.0);
+  requestAnimationFrame(loop);
+}
+
+function loadPayload(meta, payloadB64) {
+  META = meta; N = meta.n;
+  const bin = atob(payloadB64);
+  const raw = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) raw[i] = bin.charCodeAt(i);
+  const dv = new DataView(raw.buffer);
+  pos = new Float32Array(N * 3); scale = new Float32Array(N * 3);
+  quat = new Float32Array(N * 4); color = new Float32Array(N * 4);
+  sPos = new Float32Array(N * 3); sScale = new Float32Array(N * 3);
+  sQuat = new Float32Array(N * 4); sCol = new Float32Array(N * 4);
+  depths = new Float32Array(N); order = new Int32Array(N);
+
+  for (let i = 0; i < N; i++) {
+    const off = i * 18;
+    for (let k = 0; k < 3; k++) {
+      pos[i*3+k] = (dv.getUint16(off+k*2, true)/65535.0)*meta.xyz_span[k] + meta.xyz_min[k];
+      scale[i*3+k] = Math.exp((dv.getUint8(off+6+k)/255.0)*meta.sc_span[k] + meta.sc_min[k]);
+    }
+    let qn = 0;
+    for (let k = 0; k < 4; k++) { const v = dv.getInt8(off+9+k)/127.0; quat[i*4+k]=v; qn+=v*v; }
+    qn = Math.sqrt(Math.max(qn, 1e-8));
+    for (let k = 0; k < 4; k++) quat[i*4+k] /= qn;
+    color[i*4+0]=dv.getUint8(off+13)/255.0; color[i*4+1]=dv.getUint8(off+14)/255.0;
+    color[i*4+2]=dv.getUint8(off+15)/255.0; color[i*4+3]=dv.getUint8(off+16)/255.0;
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, bPos); gl.bufferData(gl.ARRAY_BUFFER, sPos.byteLength, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bScale); gl.bufferData(gl.ARRAY_BUFFER, sScale.byteLength, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bQuat); gl.bufferData(gl.ARRAY_BUFFER, sQuat.byteLength, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bCol); gl.bufferData(gl.ARRAY_BUFFER, sCol.byteLength, gl.DYNAMIC_DRAW);
+
+  target = [...meta.center];
+  dist = Math.max(meta.radius * 2.1, 1.2);
+  yaw = 0; pitch = 0.05;
+  if (meta.init_viewmat) {
+    const R = meta.init_viewmat;
+    const cx = -(R[0]*R[3]+R[4]*R[7]+R[8]*R[11]);
+    const cy = -(R[1]*R[3]+R[5]*R[7]+R[9]*R[11]);
+    const cz = -(R[2]*R[3]+R[6]*R[7]+R[10]*R[11]);
+    const dx = cx-target[0], dy = cy-target[1], dz = cz-target[2];
+    dist = Math.max(Math.hypot(dx, dy, dz), 0.4);
+    yaw = Math.atan2(dx, dz);
+    pitch = Math.asin(Math.max(-0.95, Math.min(0.95, -dy/dist)));
+  }
+  dirty = true;
+}
+
+function getVM() {
+  const cp=Math.cos(pitch), sp=Math.sin(pitch), cy=Math.cos(yaw), sy=Math.sin(yaw);
+  const eye = [target[0]+dist*cp*sy, target[1]-dist*sp, target[2]+dist*cp*cy];
+  let fx=target[0]-eye[0], fy=target[1]-eye[1], fz=target[2]-eye[2];
+  const fn=Math.hypot(fx,fy,fz)||1; fx/=fn; fy/=fn; fz/=fn;
+  let rx=fz, ry=0, rz=-fx;
+  const rn=Math.hypot(rx,ry,rz)||1; rx/=rn; ry/=rn; rz/=rn;
+  const dx=fy*rz-fz*ry, dy=fz*rx-fx*rz, dz=fx*ry-fy*rx;
+  return new Float32Array([
+    rx,dx,fx,0, ry,dy,fy,0, rz,dz,fz,0,
+    -(rx*eye[0]+ry*eye[1]+rz*eye[2]), -(dx*eye[0]+dy*eye[1]+dz*eye[2]), -(fx*eye[0]+fy*eye[1]+fz*eye[2]), 1
+  ]);
+}
+
+function loop() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const W = Math.floor(canvas.clientWidth * dpr), H = Math.floor(canvas.clientHeight * dpr);
+  if (canvas.width !== W || canvas.height !== H) { canvas.width=W; canvas.height=H; gl.viewport(0,0,W,H); dirty=true; }
+  if (dirty && N > 0) {
+    const vm = getVM();
+    let minZ=1e9, maxZ=-1e9;
+    for (let i=0; i<N; i++) {
+      const z = vm[2]*pos[i*3] + vm[6]*pos[i*3+1] + vm[10]*pos[i*3+2] + vm[14];
+      depths[i]=z; if (z>0.05) { if(z<minZ)minZ=z; if(z>maxZ)maxZ=z; }
+    }
+    const span = Math.max(maxZ-minZ, 1e-4);
+    counts.fill(0);
+    for (let i=0; i<N; i++) {
+      const z=depths[i]; const b = z<=0.05 ? 65535 : Math.max(0, Math.min(65534, ((maxZ-z)/span*65534)|0));
+      counts[b]++;
+    }
+    for (let b=1; b<65536; b++) counts[b]+=counts[b-1];
+    for (let i=N-1; i>=0; i--) {
+      const z=depths[i]; const b = z<=0.05 ? 65535 : Math.max(0, Math.min(65534, ((maxZ-z)/span*65534)|0));
+      order[--counts[b]] = i;
+    }
+    for (let j=0; j<N; j++) {
+      const i=order[j];
+      sPos[j*3]=pos[i*3]; sPos[j*3+1]=pos[i*3+1]; sPos[j*3+2]=pos[i*3+2];
+      sScale[j*3]=scale[i*3]; sScale[j*3+1]=scale[i*3+1]; sScale[j*3+2]=scale[i*3+2];
+      sQuat[j*4]=quat[i*4]; sQuat[j*4+1]=quat[i*4+1]; sQuat[j*4+2]=quat[i*4+2]; sQuat[j*4+3]=quat[i*4+3];
+      sCol[j*4]=color[i*4]; sCol[j*4+1]=color[i*4+1]; sCol[j*4+2]=color[i*4+2]; sCol[j*4+3]=color[i*4+3];
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, bPos); gl.bufferSubData(gl.ARRAY_BUFFER, 0, sPos);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bScale); gl.bufferSubData(gl.ARRAY_BUFFER, 0, sScale);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bQuat); gl.bufferSubData(gl.ARRAY_BUFFER, 0, sQuat);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bCol); gl.bufferSubData(gl.ARRAY_BUFFER, 0, sCol);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const f = 1.05 * Math.max(W, H);
+    gl.uniformMatrix4fv(uView, false, vm); gl.uniform4f(uCam, f, f, W, H);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, N);
+    dirty = false;
+  }
+  requestAnimationFrame(loop);
+}
+
+let drag=false, lx=0, ly=0, pinchDist=0;
+canvas.addEventListener("pointerdown", e => { drag=true; lx=e.clientX; ly=e.clientY; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener("pointermove", e => {
+  if (!drag) return;
+  yaw -= (e.clientX - lx) * 0.008;
+  pitch = Math.max(-1.4, Math.min(1.4, pitch + (e.clientY - ly) * 0.008));
+  lx = e.clientX; ly = e.clientY; dirty = true;
+});
+canvas.addEventListener("pointerup", () => { drag = false; });
+canvas.addEventListener("touchmove", e => {
+  if (e.touches.length === 2) {
+    const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+    if (pinchDist > 0) { dist = Math.max(0.25, dist * (pinchDist / d)); dirty = true; }
+    pinchDist = d;
+  }
+}, { passive: true });
+canvas.addEventListener("touchend", () => { pinchDist = 0; });
+
+async function uploadPhoto(file) {
+  if (!file) return;
+  const st = document.getElementById("statusTxt");
+  st.textContent = "正在上传并运行 YOLO26 单目深度 + 各向异性 3DGS + 20× 实时压缩...";
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("target_mb", document.getElementById("targetMb").value);
+  const res = await fetch("/api/mobile_photo_to_3d", { method: "POST", body: fd });
+  const d = await res.json();
+  st.innerHTML = `✅ 完成！总耗时 <b>${d.total_time_s}s</b>（深度推理 ${d.depth_infer_ms} ms）<br/>原始等价 <b>${d.orig_mb} MB</b> (${d.orig_gaussians.toLocaleString()} 点) → 压缩后 <b style="color:#4ade80;">${d.compressed_mb} MB (${d.ratio}×)</b>`;
+  const di = document.getElementById("depthImg");
+  di.src = "data:image/jpeg;base64," + d.depth_preview_b64; di.style.display = "block";
+  document.getElementById("glHud").textContent = `${d.compressed_mb} MB (${d.ratio}×) · 单指旋转`;
+  loadPayload(d.meta, d.payload_b64);
+}
+
+async function loadPresetScene(sid) {
+  document.getElementById("glHud").textContent = `正在加载 ${sid}...`;
+  const res = await fetch(`/api/mobile_scene_payload/${sid}?variant_id=ours_full`);
+  const d = await res.json();
+  document.getElementById("glHud").textContent = `${d.scene_id} · ${d.compressed_mb} MB (${d.ratio}×)`;
+  loadPayload(d.meta, d.payload_b64);
+}
+
+initGL();
+loadPresetScene("poster_hd");
+</script>
+</body>
+</html>

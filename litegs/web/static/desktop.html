@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>LiteGS-Studio — 3DGS 边缘保护压缩与实时交互工作台</title>
+<style>
+  :root {
+    --bg: #070b14; --panel: #0f172a; --panel2: #162036; --border: rgba(148,163,184,0.18);
+    --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --accent2: #6366f1; --green: #22c55e; --amber: #f59e0b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Microsoft YaHei", sans-serif; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  header {
+    height: 54px; background: rgba(15,23,42,0.95); border-bottom: 1px solid var(--border);
+    padding: 0 18px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+  .brand span.tag { background: linear-gradient(135deg, #0284c7, #6366f1); color: #fff; font-size: 11px; padding: 2px 8px; border-radius: 999px; }
+  .tabs { display: flex; gap: 6px; }
+  .tab-btn {
+    background: transparent; color: var(--muted); border: 1px solid transparent; padding: 6px 14px;
+    border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600; transition: .15s;
+  }
+  .tab-btn.active { background: var(--panel2); color: var(--accent); border-color: rgba(56,189,248,0.35); }
+  .main { flex: 1; display: grid; grid-template-columns: 330px 1fr; overflow: hidden; }
+  aside { background: var(--panel); border-right: 1px solid var(--border); padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+  .card { background: var(--panel2); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+  .card h3 { font-size: 13px; color: var(--accent); margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  select, input[type=number] {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 7px 10px; font-size: 12.5px; margin-bottom: 8px;
+  }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .btn {
+    width: 100%; border: none; border-radius: 9px; padding: 9px 12px; font-size: 13px; font-weight: 600;
+    cursor: pointer; background: linear-gradient(135deg, #0284c7, #4f46e5); color: #fff; transition: opacity .15s;
+  }
+  .btn:hover { opacity: 0.92; }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-sec { background: #1e293b; border: 1px solid var(--border); color: var(--text); }
+  .pill-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .mode-btn {
+    background: var(--bg); color: var(--muted); border: 1px solid var(--border); border-radius: 8px;
+    padding: 7px 6px; font-size: 11.5px; cursor: pointer; text-align: center;
+  }
+  .mode-btn.active { background: rgba(56,189,248,0.16); color: #7dd3fc; border-color: var(--accent); font-weight: 600; }
+  .workspace { position: relative; display: flex; flex-direction: column; overflow: hidden; background: #04070e; }
+  .pane { display: none; flex: 1; overflow: hidden; }
+  .pane.active { display: flex; flex-direction: column; }
+  .viewport-wrap {
+    position: relative; flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden;
+    user-select: none; cursor: grab;
+  }
+  .viewport-wrap:active { cursor: grabbing; }
+  .curtain-box { position: relative; max-width: 96%; max-height: 92%; box-shadow: 0 20px 60px rgba(0,0,0,0.65); border-radius: 10px; overflow: hidden; border: 1px solid var(--border); }
+  .curtain-box img { display: block; max-height: 78vh; max-width: 100%; pointer-events: none; }
+  .curtain-right { position: absolute; inset: 0; overflow: hidden; }
+  .curtain-line {
+    position: absolute; top: 0; bottom: 0; width: 2px; background: #38bdf8; box-shadow: 0 0 12px #38bdf8;
+    pointer-events: none; z-index: 5;
+  }
+  .curtain-handle {
+    position: absolute; top: 50%; transform: translate(-50%, -50%); width: 32px; height: 32px;
+    border-radius: 999px; background: #0284c7; border: 2px solid #fff; color: #fff;
+    display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; cursor: ew-resize; z-index: 6;
+  }
+  .vp-label {
+    position: absolute; top: 10px; padding: 4px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 600;
+    background: rgba(15,23,42,0.82); border: 1px solid var(--border); pointer-events: none; z-index: 4;
+  }
+  .vp-label.left { left: 10px; color: #cbd5e1; }
+  .vp-label.right { right: 10px; color: #38bdf8; }
+  .statusbar {
+    height: 36px; background: var(--panel); border-top: 1px solid var(--border); padding: 0 16px;
+    display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted);
+  }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 16px; overflow-y: auto; flex: 1; }
+  .stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 8px; }
+  .stat { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px; }
+  .stat .k { font-size: 11px; color: var(--muted); }
+  .stat .v { font-size: 15px; font-weight: 700; color: #f8fafc; margin-top: 2px; }
+  .chk-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12.5px; cursor: pointer; }
+  .chk-row input { accent-color: var(--accent); }
+  .bar-row { margin-top: 6px; font-size: 11.5px; }
+  .bar-track { height: 7px; background: var(--bg); border-radius: 99px; overflow: hidden; margin-top: 2px; }
+  .bar-fill { height: 100%; background: linear-gradient(90deg, #38bdf8, #818cf8); }
+  .qr-box { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px; background: #fff; border-radius: 10px; color: #0f172a; }
+  .alert-banner {
+    display: none; background: rgba(34,197,94,0.16); border: 1px solid rgba(34,197,94,0.45);
+    color: #86efac; padding: 8px 12px; border-radius: 8px; font-size: 12px; margin-bottom: 8px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span>LiteGS-Studio</span>
+    <span class="tag">RTX 5070 实时工作台</span>
+  </div>
+  <div class="tabs">
+    <button class="tab-btn active" onclick="switchTab('viewer', this)">1. 实时 3D 漫游与诊断</button>
+    <button class="tab-btn" onclick="switchTab('compress', this)">2. 点菜式目标体积压缩</button>
+    <button class="tab-btn" onclick="switchTab('ablation', this)">3. 单变量消融 & 曲线</button>
+    <button class="tab-btn" onclick="switchTab('mobile', this)">4. 手机扫码联动 & 离线导出</button>
+  </div>
+  <div id="gpuBadge" style="font-size:12px;color:#7dd3fc;">加载场景中...</div>
+</header>
+
+<div class="main">
+  <aside>
+    <div id="mobileNotice" class="alert-banner"></div>
+    <div class="card">
+      <h3>场景与对比模型选择</h3>
+      <label>当前三维场景</label>
+      <select id="sceneSel" onchange="onSceneChange()"></select>
+      <label>左侧卷帘对比模型</label>
+      <select id="leftVarSel" onchange="requestRender()"></select>
+      <label>右侧卷帘对比模型</label>
+      <select id="rightVarSel" onchange="requestRender()"></select>
+      <label>测试视角预设 (<span id="viewIdxLabel">0</span>)</label>
+      <input type="range" id="viewIdxSlider" min="0" max="10" value="0" oninput="onPresetViewChange()" />
+      <button class="btn btn-sec" style="margin-top:6px;" onclick="resetOrbit()">重置自由轨道视角</button>
+    </div>
+
+    <div class="card">
+      <h3>4 种透视诊断模式</h3>
+      <div class="pill-row">
+        <button class="mode-btn active" data-mode="rgb" onclick="setRenderMode('rgb', this)">真实光影 RGB</button>
+        <button class="mode-btn" data-mode="ellipsoids" onclick="setRenderMode('ellipsoids', this)">高斯椭球骨架</button>
+        <button class="mode-btn" data-mode="prune_map" onclick="setRenderMode('prune_map', this)">绿留/红删 3D分布</button>
+        <button class="mode-btn" data-mode="error_heatmap" onclick="setRenderMode('error_heatmap', this)">5× 误差热力图</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>当前对比实测信息</h3>
+      <div class="stat-grid">
+        <div class="stat"><div class="k">左侧体积</div><div class="v" id="statLeftSize">--</div></div>
+        <div class="stat"><div class="k">右侧体积</div><div class="v" id="statRightSize" style="color:#38bdf8;">--</div></div>
+        <div class="stat"><div class="k">压缩倍数</div><div class="v" id="statRatio" style="color:#4ade80;">--</div></div>
+        <div class="stat"><div class="k">渲染速度</div><div class="v" id="statFps">--</div></div>
+      </div>
+    </div>
+  </aside>
+
+  <section class="workspace">
+    <!-- TAB 1: Viewer -->
+    <div id="pane-viewer" class="pane active">
+      <div class="viewport-wrap" id="vpWrap">
+        <div class="curtain-box" id="curtainBox">
+          <img id="imgLeft" alt="Left render" />
+          <div class="curtain-right" id="curtainRight">
+            <img id="imgRight" alt="Right render" />
+          </div>
+          <div class="curtain-line" id="curtainLine"></div>
+          <div class="curtain-handle" id="curtainHandle">⇄</div>
+          <div class="vp-label left" id="lblLeft">左侧</div>
+          <div class="vp-label right" id="lblRight">右侧</div>
+        </div>
+      </div>
+      <div class="statusbar">
+        <span>操作提示：在画面任意处左键拖拽自由 3D 旋转 · 滚轮缩放 · 右键平移 · 拖动中间蓝线 ⇄ 实时卷帘对比</span>
+        <span id="camPoseText">yaw=0.0°, pitch=0.0°, zoom=1.00×</span>
+      </div>
+    </div>
+
+    <!-- TAB 2: Live Size-Budget Compression -->
+    <div id="pane-compress" class="pane">
+      <div class="grid2">
+        <div class="card">
+          <h3>现场“点菜式”目标体积压缩控制台</h3>
+          <label>目标磁盘文件预算 (MB)：<b id="targetMbVal" style="color:#38bdf8;">2.00 MB</b></label>
+          <input type="range" id="targetMbSlider" min="0.6" max="12.0" step="0.1" value="2.0" oninput="document.getElementById('targetMbVal').textContent=parseFloat(this.value).toFixed(2)+' MB'" />
+          <div style="margin:10px 0;">
+            <label class="chk-row"><input type="checkbox" id="chkEdge" checked /> 开启改进一：二维边缘梯度 + 三维曲率联合保护</label>
+            <label class="chk-row"><input type="checkbox" id="chkRaht" checked /> 开启八叉树正交 RAHT 分层能量紧缩变换</label>
+            <label class="chk-row"><input type="checkbox" id="chkEuler" checked /> 开启四元数半球规范化 + 欧拉角降维</label>
+            <label class="chk-row"><input type="checkbox" id="chkShn" checked /> 开启高阶球谐 GPU K-Means 矢量量化</label>
+            <label>编码前快速微调补偿步数</label>
+            <select id="ftStepsSel">
+              <option value="0">0 步（纯后训练极速压缩 ~1.5s）</option>
+              <option value="150" selected>150 步（补偿微调 ~2.8s，画质更佳）</option>
+            </select>
+          </div>
+          <button class="btn" id="btnRunCompress" onclick="runLiveCompress()">立即执行 0-1 ILP 规划 + 真实二进制编码</button>
+          <div id="compResultBox" style="margin-top:12px;font-size:12.5px;line-height:1.6;"></div>
+        </div>
+
+        <div class="card">
+          <h3>0-1 ILP 位宽分配与 .mesongs 通道字节拆解</h3>
+          <div id="ilpPlanBox" style="font-size:12.5px;color:var(--muted);margin-bottom:10px;">点击左侧按钮即可实时求解 0-1 整数线性规划并生成真实磁盘文件。</div>
+          <div id="channelBars"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: Ablation & RD Curves -->
+    <div id="pane-ablation" class="pane">
+      <div class="grid2">
+        <div class="card">
+          <h3>单变量模块开关实验台 (固定保留率 τ=0.34)</h3>
+          <label class="chk-row"><input type="checkbox" id="abEdge" checked /> 边缘梯度 + 三维曲率保护剪枝</label>
+          <label class="chk-row"><input type="checkbox" id="abMixed" checked /> 高频边缘块混合精度位宽增强 (+2 bit)</label>
+          <label class="chk-row"><input type="checkbox" id="abRaht" checked /> 八叉树引导正交 RAHT 变换</label>
+          <label class="chk-row"><input type="checkbox" id="abEuler" checked /> 半球规范化与欧拉角旋转降维</label>
+          <label class="chk-row"><input type="checkbox" id="abShn" checked /> 高阶球谐 (shN) 矢量量化</label>
+          <button class="btn" id="btnRunAblation" style="margin-top:8px;" onclick="runLiveAblation()">实时重编码并测算未见测试集指标</button>
+          <div id="ablationResult" style="margin-top:10px;font-size:12.5px;"></div>
+          <img id="ablationImg" style="margin-top:10px;max-width:100%;max-height:280px;border-radius:8px;display:none;border:1px solid var(--border);" />
+        </div>
+        <div class="card">
+          <h3>多场景 Rate-Distortion 率失真基准曲线 (实测数据)</h3>
+          <div id="rdSvgBox" style="width:100%;min-height:330px;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 4: Mobile QR & Offline Export -->
+    <div id="pane-mobile" class="pane">
+      <div class="grid2">
+        <div class="card">
+          <h3>手机扫码“随手拍秒建 3D 高斯”联动</h3>
+          <label>选择本机局域网 / 手机热点 IPv4 地址</label>
+          <select id="ipSel" onchange="refreshQr()"></select>
+          <div class="qr-box">
+            <img id="qrImg" style="width:200px;height:200px;" alt="Mobile QR Code" />
+            <a id="mobileLink" href="/mobile" target="_blank" style="color:#0284c7;font-size:12.5px;font-weight:700;word-break:break-all;"></a>
+          </div>
+          <p style="font-size:12px;color:var(--muted);margin-top:10px;line-height:1.55;">
+            演示用法：请老师或同学用手机相机/微信扫描上方二维码，拍一张桌面物品照上传，服务器将在数秒内完成单目深度估计 → 各向异性三维高斯重建 → 20× 实时压缩，回传手机端触控旋转的同时自动推送到本大屏！
+          </p>
+        </div>
+
+        <div class="card">
+          <h3>单文件零依赖离线 WebGL2 网页导出</h3>
+          <p style="font-size:12.5px;color:var(--muted);line-height:1.6;margin-bottom:12px;">
+            将当前压缩并从磁盘解码后的 3D 高斯模型打包为一个独立的纯静态 <b>.html</b> 文件（内置原生 WebGL2 椭球着色器，无需任何外部 CDN、无需 Python 环境），双击即可在任意电脑或手机浏览器 60 FPS 交互浏览。
+          </p>
+          <button class="btn" onclick="exportOfflineHtml()">一键导出当前右侧压缩模型为离线 .html</button>
+          <div id="exportResultBox" style="margin-top:14px;font-size:12.5px;line-height:1.6;"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+let SCENES = [];
+let EXP_SUMMARY = {};
+let curMode = "rgb";
+let yaw = 0, pitch = 0, zoom = 1.0, panX = 0, panY = 0, viewIdx = 0;
+let curtainRatio = 0.5;
+let rendering = false, queuedRender = false;
+let lastKnownMobileId = null;
+
+function switchTab(name, btn) {
+  document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+  document.querySelectorAll(".pane").forEach(p => p.classList.remove("active"));
+  btn.classList.add("active");
+  document.getElementById("pane-" + name).classList.add("active");
+  if (name === "ablation") drawRdSvg();
+  if (name === "mobile") refreshQr();
+}
+
+async function init() {
+  const res = await fetch("/api/scenes");
+  const data = await res.json();
+  SCENES = data.scenes;
+  EXP_SUMMARY = data.experiment_summary || {};
+  lastKnownMobileId = data.latest_mobile_scene_id;
+  populateScenes();
+  refreshQr();
+  setInterval(pollMobileUpdates, 2500);
+}
+
+function populateScenes(preserveSceneId) {
+  const sel = document.getElementById("sceneSel");
+  const prev = preserveSceneId || sel.value;
+  sel.innerHTML = "";
+  SCENES.forEach(s => {
+    const opt = document.createElement("option");
+    opt.value = s.scene_id;
+    opt.textContent = s.display_name;
+    sel.appendChild(opt);
+  });
+  if (prev && SCENES.some(s => s.scene_id === prev)) sel.value = prev;
+  onSceneChange();
+}
+
+function getCurScene() {
+  const sid = document.getElementById("sceneSel").value;
+  return SCENES.find(s => s.scene_id === sid) || SCENES[0];
+}
+
+function onSceneChange() {
+  const sc = getCurScene();
+  if (!sc) return;
+  const lSel = document.getElementById("leftVarSel");
+  const rSel = document.getElementById("rightVarSel");
+  lSel.innerHTML = ""; rSel.innerHTML = "";
+  sc.variants.forEach(v => {
+    const o1 = document.createElement("option"); o1.value = v.variant_id; o1.textContent = v.label; lSel.appendChild(o1);
+    const o2 = document.createElement("option"); o2.value = v.variant_id; o2.textContent = v.label; rSel.appendChild(o2);
+  });
+  if (sc.variants.some(v => v.variant_id === "vanilla")) lSel.value = "vanilla";
+  else lSel.value = "orig";
+  if (sc.variants.some(v => v.variant_id === "live_custom")) rSel.value = "live_custom";
+  else if (sc.variants.some(v => v.variant_id === "ours_full")) rSel.value = "ours_full";
+  else rSel.value = "orig";
+
+  const vSlider = document.getElementById("viewIdxSlider");
+  vSlider.max = Math.max(0, sc.num_test_views - 1);
+  vSlider.value = 0; viewIdx = 0;
+  document.getElementById("viewIdxLabel").textContent = "0";
+  document.getElementById("gpuBadge").textContent = `${sc.width}×${sc.height} · ${sc.orig_gaussians.toLocaleString()} 高斯`;
+  resetOrbit();
+  drawRdSvg();
+}
+
+function onPresetViewChange() {
+  viewIdx = parseInt(document.getElementById("viewIdxSlider").value, 10) || 0;
+  document.getElementById("viewIdxLabel").textContent = viewIdx;
+  yaw = 0; pitch = 0; zoom = 1.0; panX = 0; panY = 0;
+  requestRender();
+}
+
+function resetOrbit() {
+  yaw = 0; pitch = 0; zoom = 1.0; panX = 0; panY = 0;
+  requestRender();
+}
+
+function setRenderMode(m, btn) {
+  curMode = m;
+  document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  requestRender();
+}
+
+function updateCurtainLayout() {
+  const pct = (curtainRatio * 100).toFixed(2) + "%";
+  document.getElementById("curtainRight").style.clipPath = `inset(0 0 0 ${pct})`;
+  document.getElementById("curtainLine").style.left = pct;
+  document.getElementById("curtainHandle").style.left = pct;
+}
+
+async function requestRender() {
+  if (rendering) { queuedRender = true; return; }
+  const sc = getCurScene();
+  if (!sc) return;
+  rendering = true;
+  document.getElementById("camPoseText").textContent = `yaw=${yaw.toFixed(1)}°, pitch=${pitch.toFixed(1)}°, zoom=${zoom.toFixed(2)}×`;
+
+  const lv = document.getElementById("leftVarSel").value;
+  const rv = document.getElementById("rightVarSel").value;
+  const lvObj = sc.variants.find(v => v.variant_id === lv);
+  const rvObj = sc.variants.find(v => v.variant_id === rv);
+  document.getElementById("lblLeft").textContent = lvObj ? lvObj.label : lv;
+  document.getElementById("lblRight").textContent = rvObj ? rvObj.label : rv;
+  document.getElementById("statLeftSize").textContent = lvObj ? `${lvObj.disk_mb.toFixed(2)} MB` : "--";
+  document.getElementById("statRightSize").textContent = rvObj ? `${rvObj.disk_mb.toFixed(2)} MB` : "--";
+  document.getElementById("statRatio").textContent = rvObj ? `${rvObj.ratio.toFixed(1)}×` : "--";
+
+  try {
+    const res = await fetch("/api/render", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scene_id: sc.scene_id, left_variant: lv, right_variant: rv,
+        yaw_deg: yaw, pitch_deg: pitch, zoom: zoom, pan_x: panX, pan_y: panY,
+        view_idx: viewIdx, render_mode: curMode
+      })
+    });
+    const d = await res.json();
+    document.getElementById("imgLeft").src = "data:image/jpeg;base64," + d.left_b64;
+    document.getElementById("imgRight").src = "data:image/jpeg;base64," + d.right_b64;
+    document.getElementById("statFps").textContent = `${d.fps_est} FPS (${d.render_ms}ms)`;
+    updateCurtainLayout();
+  } finally {
+    rendering = false;
+    if (queuedRender) { queuedRender = false; requestRender(); }
+  }
+}
+
+// Mouse / Pointer interaction for Orbit + Curtain Handle
+const vpWrap = document.getElementById("vpWrap");
+const handle = document.getElementById("curtainHandle");
+let dragState = null, lastX = 0, lastY = 0;
+
+handle.addEventListener("pointerdown", e => {
+  e.stopPropagation();
+  dragState = "curtain";
+  handle.setPointerCapture(e.pointerId);
+});
+vpWrap.addEventListener("contextmenu", e => e.preventDefault());
+vpWrap.addEventListener("pointerdown", e => {
+  dragState = (e.button === 2 || e.shiftKey) ? "pan" : "orbit";
+  lastX = e.clientX; lastY = e.clientY;
+  vpWrap.setPointerCapture(e.pointerId);
+});
+window.addEventListener("pointermove", e => {
+  if (!dragState) return;
+  if (dragState === "curtain") {
+    const rect = document.getElementById("curtainBox").getBoundingClientRect();
+    curtainRatio = Math.max(0.02, Math.min(0.98, (e.clientX - rect.left) / Math.max(rect.width, 1)));
+    updateCurtainLayout();
+    return;
+  }
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  if (dragState === "orbit") {
+    yaw -= dx * 0.25;
+    pitch = Math.max(-65, Math.min(65, pitch + dy * 0.25));
+  } else if (dragState === "pan") {
+    panX -= dx * 0.004;
+    panY -= dy * 0.004;
+  }
+  requestRender();
+});
+window.addEventListener("pointerup", () => { dragState = null; });
+vpWrap.addEventListener("wheel", e => {
+  e.preventDefault();
+  zoom = Math.max(0.35, Math.min(3.5, zoom * Math.exp(-e.deltaY * 0.001)));
+  requestRender();
+}, { passive: false });
+
+async function runLiveCompress() {
+  const sc = getCurScene();
+  if (!sc) return;
+  const btn = document.getElementById("btnRunCompress");
+  btn.disabled = true; btn.textContent = "正在求解 0-1 ILP 并编码落盘...";
+  try {
+    const res = await fetch("/api/compress", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scene_id: sc.scene_id,
+        target_mb: parseFloat(document.getElementById("targetMbSlider").value),
+        edge_protect: document.getElementById("chkEdge").checked,
+        use_raht: document.getElementById("chkRaht").checked,
+        use_euler: document.getElementById("chkEuler").checked,
+        use_shN_vq: document.getElementById("chkShn").checked,
+        finetune_steps: parseInt(document.getElementById("ftStepsSel").value, 10)
+      })
+    });
+    const d = await res.json();
+    const psnrTxt = d.eval.mean_psnr_db !== null ? `${d.eval.mean_psnr_db.toFixed(2)} dB (EdgeROI ${d.eval.mean_edge_roi_psnr_db.toFixed(2)} dB)` : "单图无多视角真值";
+    document.getElementById("compResultBox").innerHTML = `
+      <div style="background:rgba(34,197,94,0.12);border:1px solid rgba(34,197,94,0.4);padding:10px;border-radius:8px;">
+        <b>磁盘落盘成功！</b><br/>
+        文件路径：<code>${d.file_path}</code><br/>
+        精确大小：<b>${d.disk_mb.toFixed(3)} MB</b>（${d.total_bytes.toLocaleString()} Bytes，压缩 <b>${d.ratio}×</b>）<br/>
+        保留高斯：${d.kept_gaussians.toLocaleString()} · 编码耗时：${d.encode_time_s}s · 解码耗时：${d.decode_time_s}s<br/>
+        未见视角画质：<b>${psnrTxt}</b>
+      </div>`;
+
+    if (d.plan) {
+      document.getElementById("ilpPlanBox").innerHTML = `
+        ILP 求解耗时 <b>${d.plan.solve_time_ms} ms</b> · 保留率 τ=<b>${d.plan.prune_keep_ratio}</b> ·
+        八叉树深度 D=<b>${d.plan.octree_depth}</b> · 位宽 [sh0:${d.plan.sh0_bits}b, scale:${d.plan.scale_bits}b, euler:${d.plan.euler_bits}b, opa:${d.plan.opacity_bits}b] ·
+        shN_ratio=<b>${d.plan.shN_keep_ratio}</b> (K=${d.plan.shN_codebook_k})`;
+    }
+    const chNames = { shN: "高阶球谐 VQ", xyz: "Morton 坐标", scales: "尺度量化", rot: "欧拉角旋转", sh0: "直流色 sh0", opacity: "不透明度", header_meta: "元数据头" };
+    let barsHtml = "";
+    const totalB = Math.max(d.total_bytes, 1);
+    for (const [k, b] of Object.entries(d.channel_bytes)) {
+      const pct = (100 * b / totalB).toFixed(1);
+      barsHtml += `<div class="bar-row"><div style="display:flex;justify-content:space-between;"><span>${chNames[k] || k}</span><span>${(b/1024).toFixed(1)} KB (${pct}%)</span></div><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div></div>`;
+    }
+    document.getElementById("channelBars").innerHTML = barsHtml;
+
+    // Refresh scene list & switch right curtain to live_custom
+    const sRes = await fetch("/api/scenes");
+    const sData = await sRes.json();
+    SCENES = sData.scenes;
+    populateScenes(sc.scene_id);
+    document.getElementById("rightVarSel").value = "live_custom";
+    requestRender();
+  } finally {
+    btn.disabled = false; btn.textContent = "立即执行 0-1 ILP 规划 + 真实二进制编码";
+  }
+}
+
+async function runLiveAblation() {
+  const sc = getCurScene();
+  const sid = (sc && !sc.is_mobile) ? sc.scene_id : "poster_hd";
+  const btn = document.getElementById("btnRunAblation");
+  btn.disabled = true; btn.textContent = "正在运行实时消融重编码...";
+  try {
+    const res = await fetch("/api/ablation", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scene_id: sid,
+        prune_keep_ratio: 0.34,
+        use_edge_protection: document.getElementById("abEdge").checked,
+        use_edge_mixed_quant: document.getElementById("abMixed").checked,
+        use_raht: document.getElementById("abRaht").checked,
+        use_euler: document.getElementById("abEuler").checked,
+        use_shN_vq: document.getElementById("abShn").checked
+      })
+    });
+    const d = await res.json();
+    document.getElementById("ablationResult").innerHTML = `
+      真实体积：<b>${d.disk_mb.toFixed(2)} MB (${d.ratio}×)</b> ·
+      全局 PSNR：<b>${d.mean_psnr_db} dB</b> ·
+      SSIM：<b>${d.mean_ssim}</b> ·
+      高频边缘 ROI PSNR：<b style="color:#fb923c;">${d.mean_edge_roi_psnr_db} dB</b>`;
+    const im = document.getElementById("ablationImg");
+    im.src = "data:image/jpeg;base64," + d.preview_b64;
+    im.style.display = "block";
+  } finally {
+    btn.disabled = false; btn.textContent = "实时重编码并测算未见测试集指标";
+  }
+}
+
+function drawRdSvg() {
+  const sc = getCurScene();
+  const box = document.getElementById("rdSvgBox");
+  const scData = EXP_SUMMARY.scenes && EXP_SUMMARY.scenes[sc ? sc.scene_id : "poster_hd"];
+  if (!scData || !scData.rd_points) {
+    box.innerHTML = "<div style='color:#94a3b8;font-size:12px;'>该场景暂无多视角预设曲线（手机单图场景可在主视口直接 3D 交互）。</div>";
+    return;
+  }
+  const W = 520, H = 310, pad = 44;
+  const methods = [
+    ["baseline", "朴素基线", "#94a3b8"],
+    ["vanilla_mesongs", "Vanilla MesonGS", "#f59e0b"],
+    ["ours_no_ilp", "仅边缘保护", "#38bdf8"],
+    ["ours_full", "本文完整版", "#f43f5e"],
+  ];
+  let allPts = [];
+  methods.forEach(([k]) => { (scData.rd_points[k] || []).forEach(p => allPts.push(p)); });
+  const minX = 0, maxX = Math.max(...allPts.map(p => p.disk_mb)) * 1.08;
+  const minY = Math.floor(Math.min(...allPts.map(p => p.mean_psnr_db)) - 1);
+  const maxY = Math.ceil(Math.max(...allPts.map(p => p.mean_psnr_db)) + 1);
+  const sx = x => pad + (x - minX) / Math.max(maxX - minX, 1e-4) * (W - 2 * pad);
+  const sy = y => H - pad - (y - minY) / Math.max(maxY - minY, 1e-4) * (H - 2 * pad);
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;background:#070b14;border-radius:8px;border:1px solid rgba(148,163,184,0.2);">`;
+  for (let i = 0; i <= 4; i++) {
+    const yy = pad + i * (H - 2 * pad) / 4;
+    const val = (maxY - i * (maxY - minY) / 4).toFixed(1);
+    svg += `<line x1="${pad}" y1="${yy}" x2="${W-pad}" y2="${yy}" stroke="rgba(148,163,184,0.15)" stroke-dasharray="3,3"/>`;
+    svg += `<text x="${pad-6}" y="${yy+4}" fill="#94a3b8" font-size="10" text-anchor="end">${val}</text>`;
+  }
+  methods.forEach(([k, lbl, col], idx) => {
+    const pts = [...(scData.rd_points[k] || [])].sort((a, b) => a.disk_mb - b.disk_mb);
+    if (!pts.length) return;
+    const dStr = pts.map((p, i) => `${i===0?'M':'L'}${sx(p.disk_mb).toFixed(1)},${sy(p.mean_psnr_db).toFixed(1)}`).join(" ");
+    svg += `<path d="${dStr}" fill="none" stroke="${col}" stroke-width="2.2"/>`;
+    pts.forEach(p => { svg += `<circle cx="${sx(p.disk_mb).toFixed(1)}" cy="${sy(p.mean_psnr_db).toFixed(1)}" r="3.5" fill="${col}"/>`; });
+    svg += `<rect x="${W-145}" y="${16+idx*16}" width="10" height="4" fill="${col}"/><text x="${W-130}" y="${21+idx*16}" fill="#e2e8f0" font-size="10.5">${lbl}</text>`;
+  });
+  svg += `<text x="${W/2}" y="${H-10}" fill="#94a3b8" font-size="11" text-anchor="middle">真实 .mesongs 磁盘大小 (MB) · ${sc.scene_id}</text>`;
+  svg += `<text x="14" y="${H/2}" fill="#94a3b8" font-size="11" transform="rotate(-90 14 ${H/2})" text-anchor="middle">PSNR (dB)</text></svg>`;
+  box.innerHTML = svg;
+}
+
+async function refreshQr() {
+  const ipSel = document.getElementById("ipSel");
+  const chosenIp = ipSel.value || "";
+  const port = location.port || 8080;
+  const res = await fetch(`/api/network_info?port=${port}` + (chosenIp ? `&ip=${encodeURIComponent(chosenIp)}` : ""));
+  const d = await res.json();
+  if (ipSel.options.length === 0) {
+    d.ips.forEach(ip => {
+      const o = document.createElement("option"); o.value = ip; o.textContent = ip; ipSel.appendChild(o);
+    });
+    ipSel.value = d.active_ip;
+  }
+  document.getElementById("qrImg").src = "data:image/png;base64," + d.qr_png_b64;
+  const lnk = document.getElementById("mobileLink");
+  lnk.href = d.mobile_url; lnk.textContent = d.mobile_url;
+}
+
+async function pollMobileUpdates() {
+  try {
+    const res = await fetch("/api/network_info");
+    const d = await res.json();
+    if (d.latest_mobile_scene_id && d.latest_mobile_scene_id !== lastKnownMobileId) {
+      lastKnownMobileId = d.latest_mobile_scene_id;
+      const sRes = await fetch("/api/scenes");
+      const sData = await sRes.json();
+      SCENES = sData.scenes;
+      populateScenes(lastKnownMobileId);
+      const notice = document.getElementById("mobileNotice");
+      notice.style.display = "block";
+      notice.innerHTML = `收到手机端刚拍传的新 3D 压缩场景 <b>${lastKnownMobileId}</b>！已自动同步到大屏。`;
+      switchTab("viewer", document.querySelector(".tab-btn"));
+    }
+  } catch (e) {}
+}
+
+async function exportOfflineHtml() {
+  const sc = getCurScene();
+  if (!sc) return;
+  const rv = document.getElementById("rightVarSel").value;
+  const res = await fetch("/api/export_html", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ scene_id: sc.scene_id, variant_id: rv })
+  });
+  const d = await res.json();
+  document.getElementById("exportResultBox").innerHTML = `
+    <div style="background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.4);padding:10px;border-radius:8px;">
+      <b>离线单文件导出成功！</b><br/>
+      文件：<code>${d.filename}</code>（总大小 <b>${d.html_mb.toFixed(2)} MB</b>，含 ${d.exported_gaussians.toLocaleString()} 个高斯）<br/>
+      <a href="${d.download_url}" target="_blank" style="color:#38bdf8;font-weight:700;display:inline-block;margin-top:6px;">▶ 点击在新窗口打开 / 下载离线 3D 网页</a>
+    </div>`;
+}
+
+init();
+</script>
+</body>
+</html>
