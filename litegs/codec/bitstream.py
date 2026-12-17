@@ -508,7 +508,7 @@ def compress_model(
                 cfg.opacity_bits = max(5, cfg.opacity_bits - 1)
             else:
                 ratio_adj = (budget_bytes / enc_info["total_bytes"]) * 0.95
-                k_sub = max(int(pruned_model.num_gaussians * ratio_adj), 100)
+                k_sub = min(pruned_model.num_gaussians, max(int(pruned_model.num_gaussians * ratio_adj), 100))
                 scores_sub = pruned_imp.score_ours if cfg.use_edge_protection else pruned_imp.score_vanilla
                 if has_roi and np.any(roi_in_kept):
                     scores_sub = scores_sub.copy()
@@ -516,6 +516,7 @@ def compress_model(
                 sub_idx = np.sort(
                     np.argpartition(scores_sub, pruned_model.num_gaussians - k_sub)[pruned_model.num_gaussians - k_sub :]
                 )
+                keep_idx = keep_idx[sub_idx]
                 pruned_model = pruned_model.subset(sub_idx)
                 roi_in_kept = roi_in_kept[sub_idx]
                 pruned_imp = ImportanceResult(
@@ -533,6 +534,7 @@ def compress_model(
 
     # 3. Quantization-aware fast post-finetuning over frozen quantized geometry & VQ shN
     ft_time = 0.0
+    ft_model = None
     if cfg.finetune_steps > 0 and train_views is not None and K is not None and width is not None and height is not None:
         ft_model, ft_time = fast_post_finetune(
             decoded_model,
@@ -547,19 +549,19 @@ def compress_model(
         )
         # Re-align importance to Morton-sorted decoded_model order and re-encode updated sh0 + opacities
         order_m, _, _, _, _ = quantize_xyz_morton(pruned_model.means, depth=cfg.octree_depth)
+        keep_idx = keep_idx[order_m]
         roi_in_kept = roi_in_kept[order_m]
-        sorted_imp = ImportanceResult(
-            w_view=pruned_imp.w_view[order_m],
-            w_edge=pruned_imp.w_edge[order_m],
-            curvature=pruned_imp.curvature[order_m],
-            vol_norm=pruned_imp.vol_norm[order_m],
-            eta_salience=pruned_imp.eta_salience[order_m],
-            score_vanilla=pruned_imp.score_vanilla[order_m],
-            score_ours=pruned_imp.score_ours[order_m],
-        )
+        sorted_imp = ImportanceResult(**{k: v[order_m] for k, v in vars(pruned_imp).items()})
         pruned_imp = sorted_imp
         enc_info = encode_to_file(ft_model, cfg, out_path, importance=sorted_imp, device=device)
         decoded_model, dec_meta = decode_from_file(out_path)
+    # Decoding returns Morton order. Align *all* per-point metadata with that order,
+    # including when there was no fine-tuning or a second encode changed ties.
+    source = ft_model if ft_model is not None else pruned_model
+    order_final = quantize_xyz_morton(source.means, depth=cfg.octree_depth)[0]
+    keep_idx = keep_idx[order_final]
+    roi_in_kept = roi_in_kept[order_final]
+    pruned_imp = ImportanceResult(**{k: v[order_final] for k, v in vars(pruned_imp).items()})
     return {
         "orig_gaussians": n_orig,
         "kept_gaussians": pruned_model.num_gaussians,

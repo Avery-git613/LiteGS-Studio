@@ -228,6 +228,9 @@ def test_sor_floater_cleaning_and_roi_lock() -> None:
             roi_mask=roi_mask,
             device="cpu",
         )
+        indices = res["keep_mask_orig_indices"]
+        assert np.array_equal(roi_mask[indices], res["roi_mask_kept"])
+        assert np.allclose(cleaned.means[indices], res["decoded_model"].means, atol=0.005)
         assert res["roi_kept_gaussians"] == 120, f"Expected all 120 ROI Gaussians kept, got {res['roi_kept_gaussians']}"
     print(
         f"[PASS] Test 6 (SOR Floater Removal & 3D ROI Hard-Lock): removed={cinfo['removed_n']}, "
