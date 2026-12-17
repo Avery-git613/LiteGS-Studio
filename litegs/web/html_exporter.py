@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from html import escape
 import json
 from pathlib import Path
 import struct
@@ -100,8 +101,8 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 12px;
     padding: 12px 16px; max-width: 340px; font-size: 13px; line-height: 1.55;
   }
-  .hud h1 { font-size: 15px; font-weight: 700; color: #38bdf8; margin-bottom: 4px; }
-  .badge { display: inline-block; background: rgba(56, 189, 248, 0.16); color: #7dd3fc; padding: 2px 8px; border-radius: 999px; font-size: 11px; margin-right: 6px; }
+  .hud h1 { font-size: 15px; font-weight: 700; color: #6fe4c0; margin-bottom: 4px; }
+  .badge { display: inline-block; background: rgba(56, 189, 248, 0.16); color: #6fe4c0; padding: 2px 8px; border-radius: 999px; font-size: 11px; margin-right: 6px; }
   .controls {
     position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 10;
     background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(148, 163, 184, 0.25);
@@ -133,12 +134,12 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   <div>
     <span class="badge">零依赖 WebGL2</span>
     <span class="badge" id="progBadge" style="background:rgba(34,197,94,0.2);color:#86efac;">L0 秒开中...</span>
-    <span class="badge" id="fps">-- FPS</span>
+
   </div>
   <div style="margin-top:6px;">
     场景：<b>__SCENE_NAME__</b><br/>
     已渲染高斯：<b id="curN">0</b> / <b>__NUM_GAUSSIANS__</b><br/>
-    磁盘压缩体积：<b>__COMPRESSED_MB__ MB</b>（原 __ORIG_MB__ MB，<b>__RATIO__×</b>）
+    源模型体积：<b>__COMPRESSED_MB__ MB</b>（原 __ORIG_MB__ MB，<b>__RATIO__×</b>）
   </div>
 </div>
 <div class="kf-bar" id="kfBar"></div>
@@ -327,7 +328,8 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   const counts = new Int32Array(65536);
   const order = new Int32Array(MAX_N);
 
-  const initVm = META.init_viewmat || null;
+  __CAMERA_JS__
+  let initVm = META.init_viewmat || null;
   let yaw = 0.0, pitch = 0.0, dist = Math.max(META.radius * 2.1, 1.5);
   let target = [META.center[0], META.center[1], META.center[2]];
   let baseYaw = 0.0, basePitch = 0.08, baseDist = dist;
@@ -336,15 +338,10 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     yaw = 0.0; pitch = 0.08;
     dist = Math.max(META.radius * 2.1, 1.5);
     target = [META.center[0], META.center[1], META.center[2]];
+    initVm = META.init_viewmat || null;
     if (initVm) {
-      const R = initVm;
-      const cx = -(R[0]*R[3] + R[4]*R[7] + R[8]*R[11]);
-      const cy = -(R[1]*R[3] + R[5]*R[7] + R[9]*R[11]);
-      const cz = -(R[2]*R[3] + R[6]*R[7] + R[10]*R[11]);
-      const dx = cx - target[0], dy = cy - target[1], dz = cz - target[2];
-      dist = Math.max(Math.hypot(dx, dy, dz), 0.5);
-      yaw = Math.atan2(dx, dz);
-      pitch = Math.asin(Math.max(-0.95, Math.min(0.95, -dy / dist)));
+      yaw = pitch = 0;
+      dist = cameraRadius(initVm, target);
     }
     baseYaw = yaw; basePitch = pitch; baseDist = dist;
     dirty = true;
@@ -361,6 +358,11 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     const btn = document.createElement("button");
     btn.textContent = "🎥 " + (kf.name || `机位 ${idx + 1}`);
     btn.onclick = () => {
+      if(kf.viewmat){
+        animFly=null; initVm=kf.viewmat;
+        yaw=pitch=0; baseDist=dist=cameraRadius(initVm, META.center);
+        target=[...META.center]; dirty=true; return;
+      }
       const tYaw = baseYaw - (kf.yaw_deg || 0) * Math.PI / 180.0;
       const tPitch = Math.max(-1.45, Math.min(1.45, basePitch + (kf.pitch_deg || 0) * Math.PI / 180.0));
       const tDist = Math.max(0.25, baseDist / Math.max(kf.zoom || 1.0, 0.25));
@@ -379,7 +381,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       layerEnds.push(loadedCount);
       activeN = loadedCount;
       document.getElementById("progBadge").textContent =
-        li === 1 ? `L1 结构锐化 (${Math.round(100 * activeN / Math.max(MAX_N, 1))}%)` : "L2 100% 超清就绪";
+        li === 1 ? `L1 结构锐化 (${Math.round(100 * activeN / Math.max(MAX_N, 1))}%)` : "L2 完整层就绪";
       dirty = true;
     }
     fullDecoded = true;
@@ -401,7 +403,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
           progTimer = setTimeout(() => {
             activeN = layerEnds[2];
             document.getElementById("curN").textContent = activeN.toLocaleString();
-            document.getElementById("progBadge").textContent = "回放 L2 100% 超清";
+            document.getElementById("progBadge").textContent = "回放 L2 完整层";
             dirty = true;
           }, 700);
         }
@@ -437,9 +439,8 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   }, { passive: false });
 
   function getViewMatrix() {
-    if (initVm && Math.abs(yaw) < 1e-6 && Math.abs(pitch) < 1e-6) {
-      // column-major for WebGL
-    }
+    if (initVm) return orbitCamera(initVm, yaw, pitch, baseDist, dist,
+      META.center[0]-target[0], META.center[1]-target[1]);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const cy = Math.cos(yaw), sy = Math.sin(yaw);
     const eye = [
@@ -515,7 +516,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       const u = (f * (xc / zc) + cw * 0.5) / cw * 100.0;
       const v = (f * (yc / zc) + ch * 0.5) / ch * 100.0;
       if (u < -5 || u > 105 || v < -5 || v > 105) continue;
-      html += `<div class="pin-tag" style="left:${u.toFixed(2)}%;top:${v.toFixed(2)}%;">📍 ${p.label}</div>`;
+      html += `<div class="pin-tag" style="left:${u.toFixed(2)}%;top:${v.toFixed(2)}%;">📍 ${String(p.label).replaceAll("&","&amp;").replaceAll("<","&lt;")}</div>`;
     }
     layer.innerHTML = html;
   }
@@ -526,7 +527,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   gl.clearColor(0.043, 0.059, 0.09, 1.0);
 
-  let frames = 0, lastFpsT = performance.now();
+
   function frame() {
     if (animFly) {
       const u = Math.min(1.0, (performance.now() - animFly.t0) / animFly.dur);
@@ -555,12 +556,6 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, activeN);
       updatePinsOverlay(vm, f, W, H);
       dirty = false;
-    }
-    frames++;
-    const now = performance.now();
-    if (now - lastFpsT > 600) {
-      document.getElementById("fps").textContent = Math.round(frames * 1000 / (now - lastFpsT)) + " FPS";
-      frames = 0; lastFpsT = now;
     }
     requestAnimationFrame(frame);
   }
@@ -603,12 +598,13 @@ def export_offline_webgl_html(
 
     ratio = orig_mb / max(compressed_mb, 1e-4)
     html = (
-        _HTML_TEMPLATE.replace("__SCENE_NAME__", str(scene_name))
+        _HTML_TEMPLATE.replace("__SCENE_NAME__", escape(str(scene_name)))
+        .replace("__CAMERA_JS__", (Path(__file__).parent / "static/camera.js").read_text("utf-8"))
         .replace("__NUM_GAUSSIANS__", f"{meta['n']:,}")
         .replace("__COMPRESSED_MB__", f"{compressed_mb:.2f}")
         .replace("__ORIG_MB__", f"{orig_mb:.2f}")
         .replace("__RATIO__", f"{ratio:.1f}")
-        .replace("__META_JSON__", json.dumps(meta, ensure_ascii=False, separators=(",", ":")))
+        .replace("__META_JSON__", json.dumps(meta, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c"))
         .replace("__CHUNKS_B64__", json.dumps(chunks_b64, separators=(",", ":")))
     )
 

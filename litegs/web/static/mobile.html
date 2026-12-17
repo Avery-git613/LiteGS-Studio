@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>LiteGS-Studio 手机扫码 3D 创作体验</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -30,37 +30,53 @@
   .gl-hud { position: absolute; top: 8px; left: 8px; background: rgba(15,23,42,0.8); padding: 4px 10px; border-radius: 999px; font-size: 11px; color: #7dd3fc; pointer-events: none; }
   .stats { font-size: 12px; line-height: 1.55; color: #cbd5e1; margin-top: 8px; }
   #depthImg { width: 100%; max-height: 165px; object-fit: contain; border-radius: 8px; margin-top: 8px; display: none; }
+  :root{color-scheme:dark}
+  body{background:#0d1014}
+  header,.card{background:#171c22;border-color:#2d363e}
+  header{padding:16px 20px}
+  header h1,.gl-hud{color:#6fe4c0}
+  .wrap{padding:15px;gap:16px}
+  .card{padding:17px}
+  .card h2{color:white;font-size:17px;margin-bottom:13px}
+  small{font-size:12px;color:#adbbc6;font-weight:400}
+  select,.gl-wrap{background:#0e1217;border:1px solid #3e4850}
+  select,.cam-btn,.vid-btn{padding:12px;font-size:15px;border-radius:9px}
+  .cam-btn{background:#70e5c2;color:#102820}
+  .vid-btn,.btn-sm{background:#242e36;border:1px solid #3a474f}
+  .stats{font-size:13px;line-height:1.7;margin-top:13px;color:#abbac6}
+  .gl-hud{background:#0c1219db;right:8px;text-align:center}
+  .gl-wrap{height:clamp(240px,36vh,380px)}
 </style>
 </head>
 <body>
 <header>
-  <h1>LiteGS-Studio v2.0 随手拍/录 3D</h1>
-  <span style="font-size:11px;color:#94a3b8;">手机 H5 轻应用</span>
+  <h1>LiteGS-Studio　3.1</h1>
+  <span style="font-size:11px;color:#94a3b8;">移动采集端</span>
 </header>
 
 <div class="wrap">
   <div class="card">
-    <h2>1. 现场拍照片（2秒）或拍 5~10 秒环绕小视频（360° 3DGS）</h2>
-    <label style="font-size:11.5px;color:#94a3b8;display:block;margin-bottom:4px;">目标压缩预算（自动推送至讲台大屏）</label>
+    <h2>从手机创建三维场景</h2>
+    <label style="font-size:11.5px;color:#94a3b8;display:block;margin-bottom:4px;">目标体积 · 上传后同步至电脑展台</label>
     <select id="targetMb">
       <option value="1.0">极限极速版 (1.0 MB)</option>
       <option value="1.5" selected>均衡推荐版 (1.5 MB)</option>
       <option value="2.5">高清细节版 (2.5 MB)</option>
     </select>
     <label class="cam-btn">
-      📷 拍 1 张照 -> 2 秒秒建 20× 压缩 3D
+      拍一张照片 · 单目深度
       <input type="file" id="photoInput" accept="image/*" capture="environment" style="display:none;" onchange="uploadPhoto(this.files[0])" />
     </label>
     <label class="vid-btn">
-      🎬 录 5~10 秒环绕短视频 -> 实时生长 360° 3DGS
+      录制环绕视频 · 多视角重建
       <input type="file" id="videoInput" accept="video/*" capture="environment" style="display:none;" onchange="uploadVideo(this.files[0])" />
     </label>
-    <div id="statusTxt" class="stats">等待采集上传（系统将自动运行深度估计/视频SfM重建与边缘保护压缩，并同步大屏）。</div>
+    <div id="statusTxt" class="stats">单图适合小角度观察。想看更多侧面，请绕静止物体缓慢拍摄 5–10 秒。仅上传可公开展示的素材。</div>
     <img id="depthImg" alt="Depth or live preview" />
   </div>
 
   <div class="card">
-    <h2>2. 手机触控 3D 交互视口 (WebGL2 实时渲染)</h2>
+    <h2>三维预览　<small>单指旋转 · 双指缩放</small></h2>
     <div class="gl-wrap">
       <canvas id="gl"></canvas>
       <div class="gl-hud" id="glHud">单指旋转 · 双指缩放</div>
@@ -73,6 +89,7 @@
   </div>
 </div>
 
+<script src="/static/camera.js"></script>
 <script>
 const canvas = document.getElementById("gl");
 const gl = canvas.getContext("webgl2", { antialias: false, alpha: false });
@@ -142,6 +159,7 @@ function initGL() {
 }
 
 function loadPayload(meta, b64) {
+  if(!gl)return;
   META = meta; N = meta.n;
   const bin = atob(b64); const raw = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) raw[i] = bin.charCodeAt(i);
@@ -170,19 +188,14 @@ function loadPayload(meta, b64) {
 
   target = [...meta.center]; dist = Math.max(meta.radius * 2.0, 1.3); yaw = 0; pitch = 0.05;
   if (meta.init_viewmat) {
-    const R = meta.init_viewmat;
-    const cx = -(R[0]*R[3] + R[4]*R[7] + R[8]*R[11]);
-    const cy = -(R[1]*R[3] + R[5]*R[7] + R[9]*R[11]);
-    const cz = -(R[2]*R[3] + R[6]*R[7] + R[10]*R[11]);
-    const dx = cx - target[0], dy = cy - target[1], dz = cz - target[2];
-    dist = Math.max(Math.hypot(dx, dy, dz), 0.5);
-    yaw = Math.atan2(dx, dz);
-    pitch = Math.asin(Math.max(-0.95, Math.min(0.95, -dy / dist)));
+    yaw = pitch = 0;
+    dist = cameraRadius(meta.init_viewmat, target);
   }
   dirty = true;
 }
 
 function getVM() {
+  if (META.init_viewmat) return orbitCamera(META.init_viewmat, yaw, pitch, cameraRadius(META.init_viewmat, target), dist);
   const cp=Math.cos(pitch), sp=Math.sin(pitch), cy=Math.cos(yaw), sy=Math.sin(yaw);
   const eye = [target[0]+dist*cp*sy, target[1]-dist*sp, target[2]+dist*cp*cy];
   let fx=target[0]-eye[0], fy=target[1]-eye[1], fz=target[2]-eye[2];
@@ -218,7 +231,7 @@ function renderLoop() {
     gl.bindBuffer(gl.ARRAY_BUFFER, bQuat); gl.bufferSubData(gl.ARRAY_BUFFER, 0, sQuat);
     gl.bindBuffer(gl.ARRAY_BUFFER, bCol); gl.bufferSubData(gl.ARRAY_BUFFER, 0, sCol);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    const f = 1.05 * Math.max(W, H);
+    const f = (META.focal_ratio || 1.05) * Math.max(W, H);
     gl.uniformMatrix4fv(uView, false, vm); gl.uniform4f(uCam, f, f, W, H);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, N);
     dirty = false;
@@ -251,13 +264,13 @@ window.addEventListener("mouseup", () => { mDown=false; });
 async function uploadPhoto(file) {
   if (!file) return;
   const status = document.getElementById("statusTxt");
-  status.innerHTML = "⏳ 正在上传并运行 YOLO26 单目深度估计 + 20× 边缘保护压缩...";
+  status.innerHTML = "⏳ 正在上传并运行 YOLO26 单目深度估计 + 边缘保护压缩...";
   const fd = new FormData();
   fd.append("file", file);
   fd.append("target_mb", document.getElementById("targetMb").value);
-  const res = await fetch("/api/mobile_photo_to_3d", { method: "POST", body: fd });
+  const res = await request("/api/mobile_photo_to_3d", { method: "POST", body: fd });
   const d = await res.json();
-  status.innerHTML = `✅ 秒建完成！耗时 <b>${d.total_time_s}s</b>（深度 ${d.depth_infer_ms}ms）<br/>体积：<b>${d.orig_mb} MB → ${d.compressed_mb} MB（${d.ratio}×）</b> · 已自动同步至电脑大屏！`;
+  status.innerHTML = `✅ 生成完成！耗时 <b>${d.total_time_s}s</b>（深度 ${d.depth_infer_ms}ms）<br/>体积：<b>${d.orig_mb} MB → ${d.compressed_mb} MB（${d.ratio}×）</b> · 已自动同步至电脑大屏！`;
   const di = document.getElementById("depthImg");
   di.src = "data:image/jpeg;base64," + d.depth_preview_b64; di.style.display = "block";
   document.getElementById("glHud").textContent = `${d.compressed_mb} MB · ${d.compressed_gaussians.toLocaleString()} 高斯`;
@@ -274,19 +287,19 @@ async function uploadVideo(file) {
   fd.append("preset", "fast");
   fd.append("target_mb", document.getElementById("targetMb").value);
   fd.append("from_mobile", "true");
-  const res = await fetch("/api/create/from_video", { method: "POST", body: fd });
+  const res = await request("/api/create/from_video", { method: "POST", body: fd });
   const d = await res.json();
   if (vidPoll) clearInterval(vidPoll);
   vidPoll = setInterval(async () => {
-    const jr = await fetch(`/api/create/job/${d.job_id}`).then(r => r.json());
-    status.innerHTML = `🚀 ${jr.message} (${Math.round((jr.progress||0)*100)}%)`;
+    const jr = await request(`/api/create/job/${d.job_id}`).then(r => r.json());
+    status.textContent = ` ${jr.message} (${Math.round((jr.progress||0)*100)}%)`;
     if (jr.preview_b64) {
       const di = document.getElementById("depthImg");
       di.src = "data:image/jpeg;base64," + jr.preview_b64; di.style.display = "block";
     }
     if (jr.status === "done") {
       clearInterval(vidPoll);
-      status.innerHTML = `✅ 360° 视频重建并压缩完成（${jr.orig_mb} MB → <b>${jr.compressed_mb} MB, ${jr.ratio}×</b>），已同步至电脑大屏！`;
+      status.innerHTML = `✅ 视频重建并压缩完成（${jr.orig_mb} MB → <b>${jr.compressed_mb} MB, ${jr.ratio}×</b>），已同步至电脑大屏！`;
       await loadPresetScene(jr.created_scene_id, "ours_full");
     } else if (jr.status === "error") {
       clearInterval(vidPoll);
@@ -295,16 +308,32 @@ async function uploadVideo(file) {
 }
 
 async function loadPresetScene(sid, variant="ours_full") {
-  const res = await fetch(`/api/mobile_scene_payload/${sid}?variant_id=${variant}`);
+  const res = await request(`/api/mobile_scene_payload/${sid}?variant_id=${variant}`);
   if (!res.ok) return;
   const d = await res.json();
   document.getElementById("glHud").textContent = `${d.display_name} · ${d.compressed_mb} MB (${d.ratio}×)`;
   loadPayload(d.meta, d.payload_b64);
 }
 
-initGL();
-requestAnimationFrame(renderLoop);
-loadPresetScene("poster_hd");
+async function request(url, options){
+  const res=await fetch(url, options);
+  if(!res.ok){
+    const msg=await res.json().catch(()=>({}));
+    throw Error(typeof msg.detail==="string"?msg.detail:"服务错误，请重新选择素材");
+  }
+  return res;
+}
+window.addEventListener("unhandledrejection",event=>{
+  clearInterval(vidPoll);
+  document.getElementById("statusTxt").textContent=event.reason.message;
+});
+if(gl){
+  initGL();
+  requestAnimationFrame(renderLoop);
+  loadPresetScene("bonsai_hd");
+}else{
+  document.getElementById("glHud").textContent="浏览器未启用 WebGL2，请在电脑端预览。";
+}
 </script>
 </body>
 </html>

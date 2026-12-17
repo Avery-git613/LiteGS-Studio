@@ -138,6 +138,29 @@ def main() -> None:
                 mode_imgs["orig_rgb"] = _decode_b64_img(r["left_b64"])
             print(f"[PASS] POST /api/render mode={mode} -> {r['render_ms']}ms ({r['fps_est']} FPS)")
 
+        # Single-pose paired compression and independent ROI count verification
+        assert scenes["studio_version"] == 3
+        trial = _req_json(f"{base}/api/roi_trial", {
+            "scene_id": "poster_hd", "view_idx": 9, "box_norm": [0.25, 0.53, 0.62, 0.62], "fraction": 0.1
+        })
+        a, b = trial["rows"]
+        assert 0 < a["kept"] == b["kept"]
+        assert a["selected_kept"] <= b["selected_kept"] == trial["selected"]
+        assert all(r["bytes"] and r["heat"] and r["crop"] and r["inside_db"] > 0 for r in (a, b))
+        print(f"[PASS] ROI A/B -> {a['inside_db']} vs {b['inside_db']} dB")
+        refined = _req_json(f"{base}/api/refine", {
+            "scene_id": "poster_hd", "view_idx": 9, "box_norm": [0.25, 0.53, 0.62, 0.62],
+            "fraction": 0.1, "tolerance": 0.3,
+        })
+        anchor = refined["choices"][0]
+        best = next(row for row in refined["choices"] if row["key"] == refined["selected"])
+        assert best["eligible"] and best["inside_db"] >= anchor["inside_db"]
+        assert best["outside_db"] >= anchor["outside_db"] - .30001
+        assert 9 not in refined["test_views"] and best["test_db"] is not None
+        with _DIRECT_OPENER.open(f"{base}/api/model/poster_hd/rate_c/mesongs") as f:
+            assert len(f.read()) == best["bytes"] <= anchor["bytes"]
+        assert len(_req_json(f"{base}/api/frames/poster_hd")) == 1 + len(refined["test_views"])
+        print("[PASS] constrained selection, camera split, downloaded bytes")
         # 4. Interactive 3D Editor: SOR cleaner, ROI lock, Crop Subject on bonsai_hd, 3D Pin, Keyframes & Video export
         pin_res = _req_json(
             f"{base}/api/edit/add_pin",
@@ -159,6 +182,9 @@ def main() -> None:
             {"scene_id": "bonsai_hd", "action": "crop_subject", "box_norm": [0.27, 0.12, 0.73, 0.88]},
         )
         assert crop_res["after_n"] < sor_res["after_n"]
+        for action, expected in [("undo", sor_res), ("redo", crop_res)]:
+            result = _req_json(f"{base}/api/edit/history/{action}", {"scene_id": "bonsai_hd"})
+            assert result["points"] == expected["after_n"]
         _req_json(f"{base}/api/edit/reset", {"scene_id": "bonsai_hd"})
         print(
             f"[PASS] 3D Editor (Pins={len(pin_res['pins'])}, ROI={roi_res['roi_count']}, "
@@ -171,7 +197,7 @@ def main() -> None:
             {"scene_id": "poster_hd", "target_mb": 1.2, "edge_protect": True, "finetune_steps": 60},
         )
         assert Path(comp["file_path"]).exists() and comp["roi_kept_gaussians"] > 0
-        assert comp["disk_mb"] <= 1.28, f"Budget exceeded: {comp['disk_mb']}"
+        assert comp["total_bytes"] <= 1.2 * 2**20, f"Budget exceeded: {comp['disk_mb']}"
         pk = _req_json(f"{base}/api/progressive_pk", {"scene_id": "poster_hd"})
         assert len(pk["layers"]) == 3 and pk["layers"][0]["bytes"] < pk["layers"][2]["bytes"]
         print(
@@ -243,6 +269,9 @@ def main() -> None:
             f"{mob['orig_mb']} MB -> {mob['compressed_mb']} MB ({mob['ratio']}x) in {mob['total_time_s']}s"
         )
 
+        if "--skip-figure" in sys.argv:
+            print("ALL WEB TESTS PASSED; existing report figures preserved.")
+            return
         # 11. Build Fig 15: Web Studio v2.0 & Progressive Showcase Overview
         plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
         plt.rcParams["axes.unicode_minus"] = False

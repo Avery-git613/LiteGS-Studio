@@ -3,226 +3,113 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>LiteGS-Studio v2.0 — 3DGS 智能压缩、交互精修与渐进秒开工作台</title>
-<style>
-  :root {
-    --bg: #070b14; --panel: #0f172a; --panel2: #162036; --border: rgba(148,163,184,0.18);
-    --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --accent2: #6366f1; --green: #22c55e; --amber: #f59e0b;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Microsoft YaHei", sans-serif; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
-  header {
-    height: 52px; background: rgba(15,23,42,0.96); border-bottom: 1px solid var(--border);
-    padding: 0 14px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 8px;
-  }
-  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; white-space: nowrap; }
-  .brand span.tag { background: linear-gradient(135deg, #0284c7, #6366f1); color: #fff; font-size: 10.5px; padding: 2px 8px; border-radius: 999px; }
-  .tabs { display: flex; gap: 4px; flex-wrap: wrap; }
-  .tab-btn {
-    background: transparent; color: var(--muted); border: 1px solid transparent; padding: 6px 10px;
-    border-radius: 8px; cursor: pointer; font-size: 12.5px; font-weight: 600; transition: .15s;
-  }
-  .tab-btn.active { background: var(--panel2); color: var(--accent); border-color: rgba(56,189,248,0.35); }
-  .main { flex: 1; display: grid; grid-template-columns: 315px 1fr; overflow: hidden; }
-  aside { background: var(--panel); border-right: 1px solid var(--border); padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
-  .card { background: var(--panel2); border: 1px solid var(--border); border-radius: 11px; padding: 11px; }
-  .card h3 { font-size: 12.5px; color: var(--accent); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
-  label { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 4px; }
-  select, input[type=number], input[type=text] {
-    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
-    border-radius: 8px; padding: 6px 9px; font-size: 12px; margin-bottom: 8px;
-  }
-  input[type=range] { width: 100%; accent-color: var(--accent); }
-  .btn {
-    width: 100%; border: none; border-radius: 8px; padding: 8px 11px; font-size: 12.5px; font-weight: 600;
-    cursor: pointer; background: linear-gradient(135deg, #0284c7, #4f46e5); color: #fff; transition: opacity .15s;
-  }
-  .btn:hover { opacity: 0.92; }
-  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-  .btn-sec { background: #1e293b; border: 1px solid var(--border); color: var(--text); }
-  .btn-inline { width: auto; padding: 5px 10px; font-size: 11.5px; border-radius: 7px; }
-  .pill-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-  .mode-btn {
-    background: var(--bg); color: var(--muted); border: 1px solid var(--border); border-radius: 8px;
-    padding: 6px 5px; font-size: 11px; cursor: pointer; text-align: center;
-  }
-  .mode-btn.active { background: rgba(56,189,248,0.16); color: #7dd3fc; border-color: var(--accent); font-weight: 600; }
-  .workspace { position: relative; display: flex; flex-direction: column; overflow: hidden; background: #04070e; }
-  .pane { display: none; flex: 1; overflow: hidden; }
-  .pane.active { display: flex; flex-direction: column; }
-
-  .edit-toolbar {
-    background: rgba(15,23,42,0.92); border-bottom: 1px solid var(--border); padding: 6px 12px;
-    display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-shrink: 0;
-  }
-  .tool-btn {
-    background: #0b1220; color: #cbd5e1; border: 1px solid var(--border); border-radius: 7px;
-    padding: 4px 9px; font-size: 11.5px; font-weight: 600; cursor: pointer;
-  }
-  .tool-btn.active { background: rgba(56,189,248,0.2); color: #7dd3fc; border-color: #38bdf8; }
-  .tool-btn.warn { border-color: rgba(245,158,11,0.45); color: #fcd34d; }
-
-  .viewport-wrap {
-    position: relative; flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden;
-    user-select: none; cursor: grab;
-  }
-  .viewport-wrap.tool-crosshair { cursor: crosshair; }
-  .curtain-box { position: relative; max-width: 96%; max-height: 92%; box-shadow: 0 20px 60px rgba(0,0,0,0.65); border-radius: 10px; overflow: hidden; border: 1px solid var(--border); }
-  .curtain-box img { display: block; max-height: 67vh; max-width: 100%; pointer-events: none; }
-  .curtain-right { position: absolute; inset: 0; overflow: hidden; }
-  .curtain-line { position: absolute; top: 0; bottom: 0; width: 2px; background: #38bdf8; box-shadow: 0 0 12px #38bdf8; pointer-events: none; z-index: 5; }
-  .curtain-handle {
-    position: absolute; top: 50%; transform: translate(-50%, -50%); width: 30px; height: 30px;
-    border-radius: 999px; background: #0284c7; border: 2px solid #fff; color: #fff;
-    display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; cursor: ew-resize; z-index: 6;
-  }
-  .sel-rect {
-    position: absolute; border: 2px dashed #facc15; background: rgba(250, 204, 21, 0.14);
-    pointer-events: none; z-index: 9; display: none;
-  }
-  #pinOverlay { position: absolute; inset: 0; pointer-events: none; z-index: 7; overflow: hidden; }
-  .pin-chip {
-    position: absolute; transform: translate(-50%, -115%);
-    background: rgba(15, 23, 42, 0.9); color: #fde047; border: 1px solid rgba(250, 204, 21, 0.75);
-    border-radius: 7px; padding: 2px 7px; font-size: 11px; font-weight: 700; white-space: nowrap;
-  }
-  .vp-label {
-    position: absolute; top: 8px; padding: 3px 9px; border-radius: 6px; font-size: 11px; font-weight: 600;
-    background: rgba(15,23,42,0.82); border: 1px solid var(--border); pointer-events: none; z-index: 4;
-  }
-  .vp-label.left { left: 8px; color: #cbd5e1; }
-  .vp-label.right { right: 8px; color: #38bdf8; }
-
-  .kf-bar {
-    background: rgba(15,23,42,0.92); border-top: 1px solid var(--border); padding: 6px 12px;
-    display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-shrink: 0;
-  }
-  .statusbar {
-    height: 32px; background: var(--panel); border-top: 1px solid var(--border); padding: 0 14px;
-    display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--muted); flex-shrink: 0;
-  }
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 14px; overflow-y: auto; flex: 1; }
-  .stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; margin-top: 6px; }
-  .stat { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 7px; }
-  .stat .k { font-size: 10.5px; color: var(--muted); }
-  .stat .v { font-size: 14px; font-weight: 700; color: #f8fafc; margin-top: 2px; }
-  .chk-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12px; cursor: pointer; }
-  .chk-row input { accent-color: var(--accent); }
-  .bar-row { margin-top: 6px; font-size: 11px; }
-  .bar-track { height: 7px; background: var(--bg); border-radius: 99px; overflow: hidden; margin-top: 2px; }
-  .bar-fill { height: 100%; background: linear-gradient(90deg, #38bdf8, #818cf8); }
-  .qr-box { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px; background: #fff; border-radius: 10px; color: #0f172a; }
-  .alert-banner {
-    display: none; background: rgba(34,197,94,0.16); border: 1px solid rgba(34,197,94,0.45);
-    color: #86efac; padding: 7px 10px; border-radius: 8px; font-size: 11.5px; margin-bottom: 6px;
-  }
-  .pk-stage {
-    position: relative; background: #020617; border: 1px solid var(--border); border-radius: 9px;
-    height: 220px; display: flex; align-items: center; justify-content: center; overflow: hidden;
-  }
-  .pk-stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
-  .pk-hud {
-    position: absolute; top: 6px; left: 6px; right: 6px; display: flex; justify-content: space-between;
-    font-size: 11px; background: rgba(15,23,42,0.84); padding: 4px 8px; border-radius: 6px;
-  }
-  .drop-zone {
-    border: 1.5px dashed rgba(56,189,248,0.45); border-radius: 10px; padding: 12px; background: rgba(15,23,42,0.6); margin-bottom: 10px;
-  }
-</style>
+<link rel="icon" href="data:,">
+<title>LiteGS-Studio 3.1 · 三维编辑与压缩</title>
+<link rel="stylesheet" href="/static/studio.css">
 </head>
 <body>
 <header>
-  <div class="brand">
-    <span>LiteGS-Studio v2.0</span>
-    <span class="tag">RTX 5070 创作与渐进工作台</span>
-  </div>
-  <div class="tabs">
-    <button class="tab-btn active" onclick="switchTab('viewer', this)">1. 3D 交互精修与导览</button>
-    <button class="tab-btn" onclick="switchTab('creator', this)">2. 视频/多图/.ply 创作</button>
-    <button class="tab-btn" onclick="switchTab('compress', this)">3. 点菜定容 &amp; ROI 压缩</button>
-    <button class="tab-btn" onclick="switchTab('ablation', this)">4. 渐进秒开 PK &amp; 曲线</button>
-    <button class="tab-btn" onclick="switchTab('mobile', this)">5. 手机联动 &amp; 离线导出</button>
-  </div>
-  <div id="gpuBadge" style="font-size:11.5px;color:#7dd3fc;">加载场景中...</div>
+  <div class="brand"><svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-width="3">
+    <path d="M3 4v24h26M10 4v17h18M17 4v10h11M24 4v3h4"/></svg>LiteGS <b>Studio</b></div>
+  <select aria-label="当前场景" id="sceneSel" onchange="onSceneChange()"></select>
+  <nav class="tabs">
+    <button class="tab-btn active" onclick="switchTab('viewer',this)">编辑</button>
+    <button class="tab-btn" onclick="switchTab('creator',this)">重建</button>
+    <button class="tab-btn" onclick="switchTab('compress',this)">压缩</button>
+    <button class="tab-btn" onclick="switchTab('ablation',this)">评测</button>
+    <button class="tab-btn" onclick="switchTab('mobile',this)">交付</button>
+  </nav>
+  <div class="utility"><span id="gpuBadge">连接中</span><button id="focusView" data-icon="expand" onclick="focusView()" title="专注演示 (F)">演示</button></div>
 </header>
-
 <div class="main">
   <aside>
     <div id="mobileNotice" class="alert-banner"></div>
-    <div class="card">
-      <h3>场景与卷帘对比</h3>
-      <label>当前三维场景</label>
-      <select id="sceneSel" onchange="onSceneChange()"></select>
-      <label>左侧对比基准</label>
-      <select id="leftVarSel" onchange="requestRender()"></select>
-      <label>右侧对比模型</label>
-      <select id="rightVarSel" onchange="requestRender()"></select>
-      <label>测试视角预设 (<span id="viewIdxLabel">0</span>)</label>
-      <input type="range" id="viewIdxSlider" min="0" max="10" value="0" oninput="onPresetViewChange()" />
-      <button class="btn btn-sec" style="margin-top:4px;" onclick="resetOrbit()">重置自由轨道视角</button>
+    <div id="editPanel">
+      <section class="sceneShelf">
+        <h3>场景 <small id="sceneCount"></small><button class="plain" data-icon="plus" onclick="tabAt(1)">导入</button></h3>
+        <div id="gallery"></div>
+      </section>
+      <section>
+        <h3>版本对照 <button class="plain" data-icon="swap" onclick="swapSides()" title="交换 A / B">交换</button></h3>
+        <div class="side"><b>A</b><select aria-label="模型 A" id="leftVarSel" onchange="requestRender()"></select><span id="leftSize"></span></div>
+        <div class="side right"><b>B</b><select aria-label="模型 B" id="rightVarSel" onchange="requestRender()"></select><span id="rightSize"></span></div>
+        <div class="row sub readout"><span id="pointReadout"></span><span>底稿 / B　<strong id="statRightSize">—</strong></span></div>
+        <div hidden><span id="savings"></span><span id="saveBar"></span></div>
+      </section>
+      <section id="detail">
+        <h3>细节 <small id="xy"></small><button class="plain" id="freeze" onclick="freezeDetail()" title="空格锁定光标位置">跟随</button></h3>
+        <div class="loupes"><figure><canvas id="lensA" width="320" height="210"></canvas><b>A</b></figure><figure><canvas id="lensB" width="320" height="210"></canvas><b>B</b></figure></div>
+        <div class="row sub"><span>空格固定位置</span><div id="lensZoom"><button>2×</button><button class="chosen">4×</button><button>8×</button></div></div>
+      </section>
+      <section id="lab">
+        <h3>局部保护 <button id="lastTrial" class="plain" hidden onclick="showTrial()">上次结果</button></h3>
+        <div class="segments"><button id="adaptiveMode" class="chosen" onclick="setExperiment(true)">限体积</button><button id="simpleMode" onclick="setExperiment(false)">等点数</button></div>
+        <div id="fractions"><span id="rateName">基准保留率</span><button class="chosen" data-f="0.1">10%</button><button data-f="0.2">20%</button><button data-f="0.34">34%</button></div>
+        <label id="toleranceRow">框外允许下降 <select id="tolerance"><option value="0">0 dB</option><option selected value=".3">0.3 dB</option><option value=".6">0.6 dB</option><option value="1">1 dB</option></select></label>
+        <div class="pair"><button class="btn" id="selectTrial" onclick="startTrial()">框选对照</button>
+          <button class="btn btn-sec" id="demoTrial" onclick="presetTrial()">推荐选区</button></div>
+      </section>
     </div>
-
-    <div class="card">
-      <h3>4 种透视诊断模式</h3>
-      <div class="pill-row">
-        <button class="mode-btn active" data-mode="rgb" onclick="setRenderMode('rgb', this)">真实光影 RGB</button>
-        <button class="mode-btn" data-mode="ellipsoids" onclick="setRenderMode('ellipsoids', this)">高斯椭球骨架</button>
-        <button class="mode-btn" data-mode="prune_map" onclick="setRenderMode('prune_map', this)">绿留/红删/金锁</button>
-        <button class="mode-btn" data-mode="error_heatmap" onclick="setRenderMode('error_heatmap', this)">5× 误差热力图</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <h3>实测与精修状态</h3>
-      <div class="stat-grid">
-        <div class="stat"><div class="k">当前底稿高斯</div><div class="v" id="statOrigN">--</div></div>
-        <div class="stat"><div class="k">ROI 金色锁定</div><div class="v" id="statRoiN" style="color:#facc15;">0</div></div>
-        <div class="stat"><div class="k">右侧体积 (倍数)</div><div class="v" id="statRightSize" style="color:#38bdf8;">--</div></div>
-        <div class="stat"><div class="k">渲染帧率</div><div class="v" id="statFps">--</div></div>
-      </div>
-      <div id="editToast" style="margin-top:8px;font-size:11px;color:#86efac;line-height:1.45;"></div>
+    <div id="compressPanel" hidden></div>
+    <div class="roiRow"><span>ROI　<b id="statRoiN">0</b> 点</span>
+      <button id="toggleRoi" onclick="toggleRoi()">隐藏</button><button id="clearRoi" onclick="clearRoi()">清除</button></div>
+    <div id="editToast" role="status"></div>
+    <div class="exportBar">
+      <button data-icon="save" onclick="saveModel('ply')" title="保存 B 模型，外部软件可继续编辑">存为 PLY</button>
+      <button id="getStream" data-icon="save" onclick="saveModel('mesongs')">下载码流</button>
     </div>
   </aside>
-
   <section class="workspace">
-    <!-- TAB 1: Interactive Viewer + 3D Editor + Keyframe Tour + Video Export -->
     <div id="pane-viewer" class="pane active">
       <div class="edit-toolbar">
-        <button class="tool-btn active" id="tool-orbit" onclick="setTool('orbit', this)">🖱️ 自由漫游</button>
-        <button class="tool-btn" onclick="cleanFloaters()">✨ 一键清漂浮噪点</button>
-        <button class="tool-btn" id="tool-crop_subject" onclick="setTool('crop_subject', this)">✂️ 拉框抠主体</button>
-        <button class="tool-btn" id="tool-erase_box" onclick="setTool('erase_box', this)">🧽 拉框擦背景</button>
-        <button class="tool-btn warn" id="tool-lock_roi" onclick="setTool('lock_roi', this)">🎯 拉框锁金色超清区</button>
-        <button class="tool-btn" id="tool-pin" onclick="setTool('pin', this)">📍 点击贴3D标签</button>
-        <input type="text" id="pinLabelInput" value="关键文字/细节区" style="width:125px;margin:0;padding:4px 7px;font-size:11.5px;" title="贴 3D 标签内容" />
-        <button class="tool-btn" onclick="resetSceneEdits()">↩️ 还原原图</button>
+        <button class="tool-btn active" id="tool-orbit" data-icon="orbit" onclick="setTool('orbit',this)" title="旋转与平移">漫游</button>
+        <button class="tool-btn" data-icon="spark" onclick="cleanFloaters()" title="移除统计离群点">去噪</button>
+        <button class="tool-btn" id="tool-crop_subject" data-icon="crop" onclick="setTool('crop_subject',this)">抠主体</button>
+        <button class="tool-btn" id="tool-erase_box" data-icon="erase" onclick="setTool('erase_box',this)">擦除</button>
+        <button class="tool-btn" id="tool-lock_roi" data-icon="lock" onclick="setTool('lock_roi',this)" title="添加定容保护区">锁区</button>
+        <button class="tool-btn" id="tool-pin" data-icon="pin" onclick="setTool('pin',this)">标注</button>
+        <hr>
+        <button id="undoBtn" data-icon="undo" onclick="historyStep('undo')" title="撤销几何编辑 Ctrl+Z">撤销</button>
+        <button id="redoBtn" data-icon="undo" onclick="historyStep('redo')" title="重做几何编辑 Ctrl+Y">重做</button>
+        <button class="tool-btn" data-icon="home" onclick="resetSceneEdits()" title="清空编辑、标注及选区">还原</button>
       </div>
-
+      <div class="viewbar">
+        <div class="modes">
+          <button class="mode-btn active" data-mode="rgb" onclick="setRenderMode('rgb',this)">原色</button>
+          <button class="mode-btn" data-mode="ellipsoids" onclick="setRenderMode('ellipsoids',this)">椭球</button>
+          <button class="mode-btn" data-mode="prune_map" onclick="setRenderMode('prune_map',this)">剪枝</button>
+          <button class="mode-btn" data-mode="error_heatmap" onclick="setRenderMode('error_heatmap',this)">误差</button>
+        </div>
+        <input type="text" id="pinLabelInput" value="关键细节" maxlength="28" title="空间标签内容" hidden />
+        <div class="spacer"></div>
+        <div class="segments" id="compareModes"><button onclick="setLayout('a')">A</button><button class="chosen" onclick="setLayout('split')">卷帘</button><button onclick="setLayout('pair')">并排</button><button onclick="setLayout('b')">B</button></div>
+        <button id="scan" data-icon="split" onclick="sweep()" title="S 自动卷帘">扫描</button>
+        <button data-icon="home" onclick="resetOrbit()">复位</button>
+      </div>
       <div class="viewport-wrap" id="vpWrap">
         <div class="curtain-box" id="curtainBox">
-          <img id="imgLeft" alt="Left render" />
-          <div class="curtain-right" id="curtainRight">
-            <img id="imgRight" alt="Right render" />
-          </div>
-          <div id="pinOverlay"></div>
-          <div class="sel-rect" id="selRect"></div>
+          <img id="imgLeft" alt="" />
+          <div class="curtain-right" id="curtainRight"><img id="imgRight" alt="" /></div>
+          <div id="pinOverlay"></div><div class="sel-rect" id="selRect"></div>
           <div class="curtain-line" id="curtainLine"></div>
-          <div class="curtain-handle" id="curtainHandle">⇄</div>
-          <div class="vp-label left" id="lblLeft">左侧</div>
-          <div class="vp-label right" id="lblRight">右侧</div>
+          <div class="curtain-handle" id="curtainHandle" data-icon="arrows" title="左右拖动对比，双击居中" ondblclick="curtainRatio=.5;updateCurtainLayout()"></div>
+          <div class="vp-label left" id="lblLeft"></div>
+          <div class="vp-label right" id="lblRight"></div>
         </div>
+        <span id="legend"></span>
       </div>
-
-      <div class="kf-bar">
-        <span style="font-size:11.5px;color:#94a3b8;font-weight:600;">🎥 关键机位与对比短片：</span>
-        <button class="btn btn-sec btn-inline" onclick="saveKeyframe()">+ 存当前机位</button>
-        <div id="kfChips" style="display:flex;gap:5px;flex-wrap:wrap;"></div>
-        <button class="btn btn-sec btn-inline" onclick="playKeyframeTour()">▶ 飞行巡游</button>
-        <button class="btn btn-sec btn-inline" onclick="clearKeyframes()">清空机位</button>
-        <button class="btn btn-inline" id="btnExportVideo" onclick="exportShowcaseVideo()">🎬 导出 360° 卷帘对比 MP4/GIF</button>
-        <div id="videoExportStatus" style="font-size:11px;color:#7dd3fc;"></div>
+      <div class="shotTray">
+        <div class="transport">
+          <span id="resolution"></span><span id="statOrigN"></span><span>点</span>
+          <div class="angles">机位 <b id="viewIdxLabel">0</b><input type="range" aria-label="切换机位" id="viewIdxSlider" min="0" max="10" value="0" oninput="onPresetViewChange()"/></div>
+          <div class="spacer"></div>
+          <button data-icon="plus" onclick="saveKeyframe()">存机位</button>
+          <button data-icon="play" onclick="playKeyframeTour()">巡游</button>
+          <button id="btnExportVideo" data-icon="save" onclick="exportShowcaseVideo()">视频 / GIF</button>
+        </div>
+        <div id="film" aria-label="参考照片机位"></div>
       </div>
-
+      <div class="kf-bar"><div id="kfChips"></div><button id="clearKF" onclick="clearKeyframes()">清空机位</button><div id="videoExportStatus"></div></div>
       <div id="gifDrawer" style="display:none;background:#0b1220;border-top:1px solid var(--border);padding:8px 14px;align-items:center;gap:14px;">
         <img id="gifPreviewImg" style="height:105px;border-radius:7px;border:1px solid var(--border);" alt="GIF Showcase" />
         <div id="videoLinksBox" style="font-size:12px;line-height:1.7;"></div>
@@ -230,8 +117,8 @@
       </div>
 
       <div class="statusbar">
-        <span id="toolHintText">提示：左键拖拽 3D 旋转 · 滚轮缩放 · 右键平移 · 拖动蓝线 ⇄ 卷帘对比</span>
-        <span id="camPoseText">yaw=0.0°, pitch=0.0°, zoom=1.00×</span>
+        <span id="toolHintText">拖动旋转 · 右键平移 · 滚轮缩放 · 拖动分隔线对比</span>
+        <span id="statFps"></span><span id="camPoseText">yaw=0.0°, pitch=0.0°, zoom=1.00×</span>
       </div>
     </div>
 
@@ -239,16 +126,12 @@
     <div id="pane-creator" class="pane">
       <div class="grid2">
         <div class="card">
-          <h3>全通道三维创作与导入（视频 / 多视角照片 / .ply）</h3>
-          <div class="drop-zone">
-            <label>方式 A：上传 5~10 秒环绕短视频 (.mp4 / .mov) 或一键试跑内置视频</label>
-            <input type="file" id="vidInput" accept="video/*" style="font-size:12px;margin-bottom:8px;width:100%;" />
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <h3>重建设置</h3>            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
               <div>
                 <label>重建档位</label>
                 <select id="vidPreset">
-                  <option value="fast" selected>课堂极速档 (~550步 / 30s)</option>
-                  <option value="high">高清精细档 (1600步 / 90s)</option>
+                  <option value="fast" selected>快速 · 550 步</option>
+                  <option value="high">精细 · 1600 步</option>
                 </select>
               </div>
               <div>
@@ -256,31 +139,39 @@
                 <input type="number" id="vidTargetMb" value="1.5" step="0.2" min="0.4" max="10" />
               </div>
             </div>
+<h3 class="sourceTitle">导入素材 <small>支持拖放</small></h3>
+          <div class="drop-zone">
+            <label>环绕视频　MP4 / MOV · 建议 5–10 秒</label>
+            <input type="file" id="vidInput" accept="video/*" style="font-size:12px;margin-bottom:8px;width:100%;" />
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              <button class="btn" onclick="startVideoCreate(false)">上传视频并实时生长建 3D</button>
-              <button class="btn btn-sec" onclick="startVideoCreate(true)">▶ 一键试跑内置环绕短视频</button>
+              <button class="btn" onclick="startVideoCreate(false)">从视频重建</button>
+              <button class="btn btn-sec" id="runSample" onclick="startVideoCreate(true)">运行内置样例</button>
             </div>
           </div>
 
           <div class="drop-zone">
-            <label>方式 B：上传一组多视角照片 (6~35 张，支持手机 JPG/HEIC)</label>
+            <label>多视角照片　JPG / HEIC · 建议 6–35 张</label>
             <input type="file" id="photosInput" accept="image/*" multiple style="font-size:12px;margin-bottom:8px;width:100%;" />
-            <button class="btn btn-sec" onclick="startPhotosCreate()">运行 SfM + 深度融合实时重建</button>
+            <button class="btn btn-sec" onclick="startPhotosCreate()">从照片重建</button>
           </div>
 
           <div class="drop-zone" style="margin-bottom:0;">
-            <label>方式 C：直接拖入/选择外部标准 3DGS .ply 或彩色点云 .ply（秒级压缩并精修）</label>
+            <label>三维模型　3DGS / 彩色点云</label>
             <input type="file" id="plyInput" accept=".ply" style="font-size:12px;margin-bottom:8px;width:100%;" />
-            <button class="btn btn-sec" onclick="importExternalPly()">立即导入 .ply 并执行边缘保护压缩</button>
+            <button class="btn btn-sec" onclick="importExternalPly()">导入 PLY</button>
           </div>
         </div>
 
         <div class="card">
-          <h3>GPU 实时生长训练直播间 (SfM + 深度融合 -> 3DGS -> .mesongs)</h3>
-          <div id="createStatus" style="font-size:12.5px;color:#cbd5e1;margin-bottom:8px;">等待任务启动。可点击左侧“一键试跑内置环绕短视频”观看全流程实时生长！</div>
+          <h3 id="inputHeader">素材预览</h3>
+          <div id="inputStage"><img id="sourceImg" hidden alt="输入素材"><video id="sourceVideo" controls muted playsinline hidden></video>
+            <div id="sourcePrompt">拖入视频、多张照片或 PLY 文件</div></div>
+          <div id="inputStrip"></div>
+          <h3 class="sourceTitle">训练进度</h3>
+          <div id="createStatus" style="font-size:12.5px;color:#cbd5e1;margin-bottom:8px;">等待素材。没有拍摄视频时，可以运行内置样例。</div>
           <div class="bar-track" style="height:11px;margin-bottom:10px;"><div id="createProgBar" class="bar-fill" style="width:0%;"></div></div>
-          <div id="createPreviewWrap" style="text-align:center;background:#020617;border-radius:9px;padding:6px;border:1px solid var(--border);min-height:220px;display:flex;align-items:center;justify-content:center;">
-            <img id="createPreviewImg" style="max-width:100%;max-height:240px;display:none;border-radius:6px;" alt="Live training preview" />
+          <div id="createPreviewWrap" hidden style="text-align:center;background:#020617;border-radius:9px;padding:6px;border:1px solid var(--border);min-height:220px;display:flex;align-items:center;justify-content:center;">
+            <img id="createPreviewImg" style="max-width:100%;max-height:45vh;display:none;border-radius:6px;" alt="Live training preview" />
             <span id="createPlaceholder" style="font-size:12px;color:#64748b;">训练过程将在此实时刷新视角渲染画面与 PSNR 曲线</span>
           </div>
           <div id="createPsnrSvg" style="margin-top:10px;"></div>
@@ -292,29 +183,29 @@
     <div id="pane-compress" class="pane">
       <div class="grid2">
         <div class="card">
-          <h3>现场“点菜式”定容与局部保护压缩</h3>
+          <h3>设定存储预算</h3>
           <div id="roiCompressBanner" style="background:rgba(250,204,21,0.12);border:1px solid rgba(250,204,21,0.35);padding:8px;border-radius:8px;font-size:12px;margin-bottom:10px;color:#fde047;">
-            提示：当前未锁定 3D ROI 重点区（可到 Tab 1 用 🎯 拉框锁定重点文字/面部，再回来极限压缩）。
           </div>
-          <label>目标磁盘文件预算 (MB)：<b id="targetMbVal" style="color:#38bdf8;">1.50 MB</b></label>
-          <input type="range" id="targetMbSlider" min="0.35" max="12.0" step="0.05" value="1.5" oninput="document.getElementById('targetMbVal').textContent=parseFloat(this.value).toFixed(2)+' MB'" />
+          <label>主包预算　<b id="targetMbVal" style="color:#6fe4c0;">1.50 MB</b></label>
+          <input type="range" id="targetMbSlider" min="0.35" max="12.0" step="0.05" value="1.5" oninput="budgetGuide()" />
+          <div id="budgetGuide"></div>
           <div style="margin:8px 0;">
-            <label class="chk-row"><input type="checkbox" id="chkEdge" checked /> 开启改进一：二维边缘梯度 + 三维曲率联合保护</label>
-            <label class="chk-row"><input type="checkbox" id="chkRaht" checked /> 开启八叉树正交 RAHT 分层能量紧缩变换</label>
-            <label class="chk-row"><input type="checkbox" id="chkEuler" checked /> 开启四元数半球规范化 + 欧拉角降维</label>
-            <label class="chk-row"><input type="checkbox" id="chkShn" checked /> 开启高阶球谐 GPU K-Means 矢量量化</label>
-            <label>冻结几何后的快速微调补偿步数</label>
+            <label class="chk-row"><input type="checkbox" id="chkEdge" checked /> 边缘与曲率保护</label>
+            <label class="chk-row"><input type="checkbox" id="chkRaht" checked /> RAHT 分层变换</label>
+            <label class="chk-row"><input type="checkbox" id="chkEuler" checked /> 旋转降维</label>
+            <label class="chk-row"><input type="checkbox" id="chkShn" checked /> 高阶球谐矢量量化</label>
+            <label>微调步数</label>
             <select id="ftStepsSel">
-              <option value="0">0 步（纯后训练极速压缩 ~1.4s）</option>
-              <option value="150" selected>150 步（量化感知补偿 ~2.6s，画质更佳）</option>
+              <option value="0">0 步 · 仅编码</option>
+              <option value="150" selected>150 步 · 量化补偿（需要训练视图）</option>
             </select>
           </div>
-          <button class="btn" id="btnRunCompress" onclick="runLiveCompress()">立即执行 0-1 ILP 规划 + 真实二进制 &amp; 渐进封包</button>
+          <button class="btn" id="btnRunCompress" onclick="runLiveCompress()">压缩并封包</button>
           <div id="compResultBox" style="margin-top:10px;font-size:12px;line-height:1.55;"></div>
         </div>
 
         <div class="card">
-          <h3>0-1 ILP 位宽分配、通道拆解与三层渐进字节分布</h3>
+          <h3>位宽与通道用量</h3>
           <div id="ilpPlanBox" style="font-size:12px;color:var(--muted);margin-bottom:8px;">点击左侧按钮即可实时求解 0-1 整数线性规划并生成 `.mesongs` 与 `.msgp` 渐进流文件。</div>
           <div id="channelBars"></div>
         </div>
@@ -326,30 +217,31 @@
       <div class="grid2">
         <div class="card" style="grid-column: 1 / -1;">
           <h3>
-            <span>⚡ 弱网渐进秒开同屏慢放 PK 台（传统整包压缩 vs 三层渐进码流 MSGP v2）</span>
+            <span>弱网模拟 · 同一 MSGP 文件，两种加载策略</span>
             <span style="display:flex;gap:8px;align-items:center;">
               <select id="pkBwSel" style="width:auto;margin:0;padding:4px 8px;">
                 <option value="300">模拟弱网 300 KB/s</option>
                 <option value="500" selected>模拟 4G 弱网 500 KB/s</option>
                 <option value="1000">模拟流畅 1.0 MB/s</option>
               </select>
-              <button class="btn btn-inline" id="btnRunPk" onclick="runProgressivePk()">▶ 开始同屏弱网加载 PK</button>
+              <button class="btn btn-inline" id="btnRunPk" onclick="runProgressivePk()">模拟传输</button>
             </span>
           </h3>
+          <p style="font-size:13px;color:var(--muted);margin-bottom:12px">使用当前场景最近生成的渐进流，默认使用基准流。切换 A / B 模型不会重新封包。</p>
           <div style="display:grid;grid-template-columns:1fr 1fr 0.9fr;gap:12px;">
             <div>
               <div class="pk-stage">
-                <div class="pk-hud"><span>传统单包加载 (.mesongs)</span><span id="pkLeftPct">就绪</span></div>
+                <div class="pk-hud"><span>等完整文件</span><span id="pkLeftPct">就绪</span></div>
                 <img id="pkLeftImg" style="display:none;" alt="Monolithic" />
-                <div id="pkLeftWait" style="text-align:center;color:#94a3b8;font-size:12.5px;padding:12px;">⏳ 点击右上角按钮启动 PK<br/>未接收满 100% 字节前无法解码显示</div>
+                <div id="pkLeftWait" style="text-align:center;color:#94a3b8;font-size:12.5px;padding:12px;">接收完整文件后显示画面</div>
               </div>
               <div class="bar-track" style="margin-top:6px;"><div id="pkLeftBar" class="bar-fill" style="width:0%;background:#f59e0b;"></div></div>
             </div>
             <div>
               <div class="pk-stage">
-                <div class="pk-hud"><span>本文三层渐进流 (.msgp)</span><span id="pkRightPct" style="color:#4ade80;">就绪</span></div>
+                <div class="pk-hud"><span>按层解码</span><span id="pkRightPct" style="color:#4ade80;">就绪</span></div>
                 <img id="pkRightImg" style="display:none;" alt="Progressive" />
-                <div id="pkRightWait" style="text-align:center;color:#94a3b8;font-size:12.5px;padding:12px;">🚀 首包 L0 (约 15% 字节) 到达即刻亮屏交互<br/>随后 L1 → L2 无缝变超清</div>
+                <div id="pkRightWait" style="text-align:center;color:#94a3b8;font-size:12.5px;padding:12px;">首层到达即显示，后续逐层更新</div>
               </div>
               <div class="bar-track" style="margin-top:6px;"><div id="pkRightBar" class="bar-fill" style="width:0%;background:#22c55e;"></div></div>
             </div>
@@ -360,19 +252,19 @@
         </div>
 
         <div class="card">
-          <h3>单变量模块开关实验台 (固定保留率 τ=0.34)</h3>
+          <h3>消融实验 · 固定保留率 34%</h3>
           <label class="chk-row"><input type="checkbox" id="abEdge" checked /> 边缘梯度 + 三维曲率保护剪枝</label>
           <label class="chk-row"><input type="checkbox" id="abMixed" checked /> 高频边缘块混合精度位宽增强 (+2 bit)</label>
           <label class="chk-row"><input type="checkbox" id="abRaht" checked /> 八叉树引导正交 RAHT 变换</label>
           <label class="chk-row"><input type="checkbox" id="abEuler" checked /> 半球规范化与欧拉角旋转降维</label>
           <label class="chk-row"><input type="checkbox" id="abShn" checked /> 高阶球谐 (shN) 矢量量化</label>
-          <button class="btn" id="btnRunAblation" style="margin-top:6px;" onclick="runLiveAblation()">实时重编码并测算未见测试集指标</button>
+          <button class="btn" id="btnRunAblation" style="margin-top:6px;" onclick="runLiveAblation()">重编码并评测测试视图</button>
           <div id="ablationResult" style="margin-top:8px;font-size:12px;"></div>
           <img id="ablationImg" style="margin-top:8px;max-width:100%;max-height:210px;border-radius:8px;display:none;border:1px solid var(--border);" />
         </div>
 
         <div class="card">
-          <h3>三场景 Rate-Distortion 率失真基准曲线 (实测数据)</h3>
+          <h3>当前场景 · 原始基准率失真曲线</h3>
           <div id="rdSvgBox" style="width:100%;min-height:290px;"></div>
         </div>
       </div>
@@ -382,26 +274,30 @@
     <div id="pane-mobile" class="pane">
       <div class="grid2">
         <div class="card">
-          <h3>手机扫码“单图秒建 / 拍小视频实时生长 3D”联动</h3>
-          <label>选择本机局域网 / 手机热点 IPv4 地址</label>
+          <h3>手机采集 · 同一局域网扫码</h3>
+          <p id="localOnly" hidden>当前服务仅本机可用。通过「启动交互展台.bat」启动局域网服务后，可用手机扫码上传。<br><a href="/mobile" target="_blank">在本机查看手机端</a></p>
+          <label for="ipSel">选择本机局域网 / 手机热点 IPv4 地址</label>
           <select id="ipSel" onchange="refreshQr()"></select>
           <div class="qr-box">
             <img id="qrImg" style="width:195px;height:195px;" alt="Mobile QR Code" />
             <a id="mobileLink" href="/mobile" target="_blank" style="color:#0284c7;font-size:12px;font-weight:700;word-break:break-all;"></a>
           </div>
           <p style="font-size:11.5px;color:var(--muted);margin-top:10px;line-height:1.55;">
-            扫码支持两种现场玩法：<br/>
-            ① <b>拍 1 张照</b>：2 秒内完成 YOLO26 单目深度估计与 20× 压缩并投屏；<br/>
-            ② <b>拍/选 5~10 秒环绕短视频</b>：大屏同步直播 3DGS 从零生长成 360° 压缩场景！
+            单图通过深度估计生成近似三维视图，背面不可见。环绕视频通过多视角重建，建议在均匀光线下围绕静止物体缓慢移动。仅在可信网络开放上传。
           </p>
         </div>
 
         <div class="card">
-          <h3>零依赖渐进式离线 WebGL2 网页导出 (含 3D 标签与关键机位)</h3>
+          <h3>交付模型 <small id="deliverMeta"></small></h3>
+          <img id="deliverPreview" alt="所选模型的原色预览">
+          <select id="deliveryVersion" onchange="$('rightVarSel').value=this.value;requestRender();updateDelivery()"></select>
+          <div class="pair"><button class="btn btn-sec" onclick="saveModel('ply')">导出 PLY</button>
+          <button id="deliverStream" class="btn btn-sec" onclick="saveModel('mesongs')">下载 .mesongs</button></div>
+          <h3 style="margin-top:25px">离线网页</h3>
           <p style="font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:12px;">
-            将当前场景连同您添加的 <b>📍 3D 空间标签</b>、<b>🎥 关键机位</b> 打包进一个独立的静态 <b>.html</b> 文件，采用 <b>L0 → L1 → L2 三层渐进解压渲染</b>（打开瞬间即刻交互，无需 CDN / Python / 显卡）。
+            将所选 B 模型、空间标签和关键机位打包为独立 HTML。在支持 WebGL2 的浏览器中打开即可分层预览，最多展示 85,000 个高斯。
           </p>
-          <button class="btn" onclick="exportOfflineHtml()">一键导出渐进式离线 3D 网页 (.html)</button>
+          <button class="btn" onclick="exportOfflineHtml()">导出离线网页 (.html)</button>
           <div id="exportResultBox" style="margin-top:14px;font-size:12px;line-height:1.6;"></div>
         </div>
       </div>
@@ -426,35 +322,51 @@ function switchTab(name, btn) {
   document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
   document.querySelectorAll(".pane").forEach(p => p.classList.remove("active"));
   btn.classList.add("active");
-  document.getElementById("pane-" + name).classList.add("active");
+  const editing = name==="viewer" || name==="compress";
+  document.body.dataset.tab=name;
+  if(!editing && document.body.classList.contains("focus"))focusView();
+  $("focusView").hidden=!editing;
+  $("editPanel").hidden=name!=="viewer";
+  $("compressPanel").hidden=name!=="compress";
+  $("pane-"+(editing?"viewer":name)).classList.add("active");
+  $("compressPanel").parentElement.scrollTop=0;
+  if (name !== "viewer")stopSweep();
+  if (name === "creator" && !sourceChosen) sampleFrames();
   if (name === "ablation") drawRdSvg();
-  if (name === "mobile") refreshQr();
+  if (name === "mobile"){refreshQr();updateDelivery();}
 }
 
 function setTool(t, btn) {
   curTool = t;
+  if(t!=="orbit" && layout==="pair") setLayout("split");
+  if(t!=="orbit")stopSweep();
   document.querySelectorAll("#pane-viewer .edit-toolbar .tool-btn").forEach(b => b.classList.remove("active"));
   if (btn) btn.classList.add("active");
   const wrap = document.getElementById("vpWrap");
   wrap.classList.toggle("tool-crosshair", t !== "orbit");
+  $("pinLabelInput").hidden = t !== "pin";
+  $("selectTrial").textContent = t==="trial" ? "请在画面中拉框…" : "框选对照";
   const hints = {
-    orbit: "提示：左键拖拽 3D 旋转 · 滚轮缩放 · 右键平移 · 拖动蓝线 ⇄ 卷帘对比",
-    crop_subject: "【✂️ 拉框抠主体】：在画面上拖出一个矩形框住目标物体，松手后仅保留该三维主体，一键剔除杂乱背景！",
-    erase_box: "【🧽 拉框擦背景】：在画面上拖出矩形框住多余杂物，松手即擦除选中前景高斯。",
-    lock_roi: "【🎯 拉框锁超清区】：在文字/细节部位拉框，选中的三维高斯将泛起流光金色并在压缩中锁死满精度！",
-    pin: "【📍 点击贴3D标签】：先在右侧填好标签文字，再点击物体表面，标签将绑定三维坐标随视角实时旋转！"
+    orbit: "拖动旋转 · 右键平移 · 滚轮缩放 · 拖动分隔线对比",
+    crop_subject: "框住要保留的主体，松手裁剪。Esc 取消",
+    erase_box: "框住要擦除的杂物，松手删除。Esc 取消",
+    lock_roi: "框选重点细节，可多次叠加。随后进入定容压缩",
+    trial: "框选想保护的细节，松手后运行对照。Esc 取消",
+    pin: "输入标签后点击物体表面。Esc 结束标注"
   };
   document.getElementById("toolHintText").textContent = hints[t] || hints.orbit;
 }
 
 async function init() {
-  const res = await fetch("/api/scenes");
+  const res = await api("/api/scenes");
   const data = await res.json();
+  if(!data.adaptive) throw Error("当前为旧服务，请使用新版启动脚本");
+  if(!data.scenes.length){switchTab("creator",document.querySelectorAll(".tab-btn")[1]);toast("请导入场景");}
+  $("runSample").disabled=!data.sample_video_available;
   SCENES = data.scenes;
   EXP_SUMMARY = data.experiment_summary || {};
   lastKnownMobileId = data.latest_mobile_scene_id;
   populateScenes();
-  refreshQr();
   setInterval(pollMobileUpdates, 2500);
 }
 
@@ -465,7 +377,7 @@ function populateScenes(preserveSceneId) {
   SCENES.forEach(s => {
     const opt = document.createElement("option");
     opt.value = s.scene_id;
-    opt.textContent = s.display_name;
+    opt.textContent = presets[s.scene_id] ? s.display_name.split(" (")[0].replace("360° ","") : s.display_name;
     sel.appendChild(opt);
   });
   if (prev && SCENES.some(s => s.scene_id === prev)) sel.value = prev;
@@ -480,15 +392,15 @@ function getCurScene() {
 function onSceneChange() {
   const sc = getCurScene();
   if (!sc) return;
+  names.orig=sc.undo?"编辑后":"底稿";
   const lSel = document.getElementById("leftVarSel");
   const rSel = document.getElementById("rightVarSel");
   lSel.innerHTML = ""; rSel.innerHTML = "";
   sc.variants.forEach(v => {
-    const o1 = document.createElement("option"); o1.value = v.variant_id; o1.textContent = v.label; lSel.appendChild(o1);
-    const o2 = document.createElement("option"); o2.value = v.variant_id; o2.textContent = v.label; rSel.appendChild(o2);
+    const o1 = document.createElement("option"); o1.value = v.variant_id; o1.textContent = names[v.variant_id] || v.label; lSel.appendChild(o1);
+    const o2 = document.createElement("option"); o2.value = v.variant_id; o2.textContent = names[v.variant_id] || v.label; rSel.appendChild(o2);
   });
-  if (sc.variants.some(v => v.variant_id === "vanilla")) lSel.value = "vanilla";
-  else lSel.value = "orig";
+  lSel.value = sc.undo?"before":"orig";
   if (sc.variants.some(v => v.variant_id === "live_custom")) rSel.value = "live_custom";
   else if (sc.variants.some(v => v.variant_id === "ours_full")) rSel.value = "ours_full";
   else rSel.value = "orig";
@@ -503,7 +415,8 @@ function onSceneChange() {
   renderKeyframeChips();
   updateRoiBanner(sc.roi_count || 0, sc.orig_gaussians);
   document.getElementById("editToast").textContent = sc.edit_summary || "";
-  resetOrbit();
+  setupScene(sc);
+  if(document.body.dataset.tab==="mobile")updateDelivery();
   drawRdSvg();
 }
 
@@ -511,11 +424,8 @@ function updateRoiBanner(roiN, totalN) {
   document.getElementById("statRoiN").textContent = roiN.toLocaleString();
   document.getElementById("statOrigN").textContent = totalN ? totalN.toLocaleString() : "--";
   const b = document.getElementById("roiCompressBanner");
-  if (roiN > 0) {
-    b.innerHTML = `🎯 <b>已激活三维 ROI 局部超清保护</b>：共锁定 <b>${roiN.toLocaleString()}</b> 颗重点高斯，0-1 ILP 将强制 100% 保留并提供最高 12-bit 精度，其余体积全压在非重点背景上！`;
-  } else {
-    b.innerHTML = `提示：当前未锁定 3D ROI 重点区（可到 Tab 1 用 🎯 拉框锁定重点文字/面部，再回来极限压缩）。`;
-  }
+  $("toggleRoi").disabled=$("clearRoi").disabled=!roiN;
+  b.textContent=roiN ? "已选择 "+roiN.toLocaleString()+" 个高斯。若预算不足，将按重要性优先保留，实际数量见压缩结果。" : "用左侧「锁区」框选需要优先保留的区域。";
 }
 
 function onPresetViewChange() {
@@ -538,6 +448,9 @@ function setRenderMode(m, btn) {
 }
 
 function updateCurtainLayout() {
+  $("lblLeft").style.visibility=layout==="split"&&curtainRatio<.18?"hidden":"visible";
+  $("lblRight").style.visibility=layout==="split"&&curtainRatio>.82?"hidden":"visible";
+  if(layout!=="split")return;
   const pct = (curtainRatio * 100).toFixed(2) + "%";
   document.getElementById("curtainRight").style.clipPath = `inset(0 0 0 ${pct})`;
   document.getElementById("curtainLine").style.left = pct;
@@ -550,7 +463,7 @@ function renderPinsOverlay(pins) {
   let html = "";
   for (const p of pins) {
     if (!p.visible) continue;
-    html += `<div class="pin-chip" style="left:${(p.u_norm*100).toFixed(2)}%;top:${(p.v_norm*100).toFixed(2)}%;">📍 ${p.label}</div>`;
+    html += `<div class="pin-chip" style="left:${(p.u_norm*100).toFixed(2)}%;top:${(p.v_norm*100).toFixed(2)}%;">${String(p.label).replaceAll("&","&amp;").replaceAll("<","&lt;")}</div>`;
   }
   box.innerHTML = html;
 }
@@ -566,24 +479,23 @@ async function requestRender() {
   const rv = document.getElementById("rightVarSel").value;
   const lvObj = sc.variants.find(v => v.variant_id === lv);
   const rvObj = sc.variants.find(v => v.variant_id === rv);
-  document.getElementById("lblLeft").textContent = lvObj ? lvObj.label : lv;
-  document.getElementById("lblRight").textContent = rvObj ? rvObj.label : rv;
-  document.getElementById("statRightSize").textContent = rvObj ? `${rvObj.disk_mb.toFixed(2)} MB (${rvObj.ratio.toFixed(1)}×)` : "--";
-
+  showStats(sc,lvObj,rvObj);
+  syncView(sc,rvObj);
   try {
-    const res = await fetch("/api/render", {
+    const res = await api("/api/render", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         scene_id: sc.scene_id, left_variant: lv, right_variant: rv,
         yaw_deg: yaw, pitch_deg: pitch, zoom: zoom, pan_x: panX, pan_y: panY,
-        view_idx: viewIdx, render_mode: curMode
+        view_idx: viewIdx, render_mode: curMode, highlight_roi:highlight
       })
     });
     const d = await res.json();
+    if(sc.scene_id!==activeId)return;
     document.getElementById("imgLeft").src = "data:image/jpeg;base64," + d.left_b64;
     document.getElementById("imgRight").src = "data:image/jpeg;base64," + d.right_b64;
-    document.getElementById("statFps").textContent = `${d.fps_est} FPS (${d.render_ms}ms)`;
+    document.getElementById("statFps").textContent = `双图渲染 ${d.render_ms} ms`;
     renderPinsOverlay(d.projected_pins || []);
     updateRoiBanner(d.roi_count || 0, d.orig_gaussians || sc.orig_gaussians);
     updateCurtainLayout();
@@ -600,13 +512,14 @@ const selRect = document.getElementById("selRect");
 let dragState = null, lastX = 0, lastY = 0, boxStart = null;
 
 handle.addEventListener("pointerdown", e => {
-  e.stopPropagation();
+  e.stopPropagation();stopSweep();
   dragState = "curtain";
   handle.setPointerCapture(e.pointerId);
 });
 vpWrap.addEventListener("contextmenu", e => e.preventDefault());
 vpWrap.addEventListener("pointerdown", async e => {
   const cRect = document.getElementById("curtainBox").getBoundingClientRect();
+  if(curTool!=="orbit" && rendering){toast("请等待当前机位渲染完成",1200);return;}
   if (curTool === "pin" && e.button === 0) {
     const u = (e.clientX - cRect.left) / Math.max(cRect.width, 1);
     const v = (e.clientY - cRect.top) / Math.max(cRect.height, 1);
@@ -615,7 +528,7 @@ vpWrap.addEventListener("pointerdown", async e => {
     }
     return;
   }
-  if ((curTool === "crop_subject" || curTool === "erase_box" || curTool === "lock_roi") && e.button === 0) {
+  if ((curTool === "trial" || curTool === "crop_subject" || curTool === "erase_box" || curTool === "lock_roi") && e.button === 0) {
     dragState = "box";
     boxStart = {
       u: Math.max(0, Math.min(1, (e.clientX - cRect.left) / Math.max(cRect.width, 1))),
@@ -674,7 +587,8 @@ window.addEventListener("pointerup", async e => {
     const action = curTool;
     dragState = null; boxStart = null;
     if ((x1 - x0) > 0.02 && (y1 - y0) > 0.02) {
-      await runBoxAction(action, [x0, y0, x1, y1]);
+      if(action==="trial") await runTrial([x0,y0,x1,y1]);
+      else await runBoxAction(action, [x0, y0, x1, y1]);
     }
     return;
   }
@@ -683,25 +597,30 @@ window.addEventListener("pointerup", async e => {
 
 vpWrap.addEventListener("wheel", e => {
   e.preventDefault();
+  if(dragState==="box")return;
   zoom = Math.max(0.35, Math.min(3.5, zoom * Math.exp(-e.deltaY * 0.001)));
   requestRender();
 }, { passive: false });
 
 async function refreshScenesKeepActive() {
   const sc = getCurScene();
-  const sRes = await fetch("/api/scenes");
+  const sRes = await api("/api/scenes");
   const sData = await sRes.json();
   SCENES = sData.scenes;
+  if(sc?.scene_id!==activeId)return;
+  const saved=pose();
   populateScenes(sc ? sc.scene_id : null);
+  restorePose(saved);requestRender();
 }
 
 async function cleanFloaters() {
   const sc = getCurScene(); if (!sc) return;
-  const res = await fetch("/api/edit/clean_floaters", {
+  const res = await api("/api/edit/clean_floaters", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scene_id: sc.scene_id })
   });
   const d = await res.json();
   document.getElementById("editToast").textContent = d.message;
+  invalidateEdit();
   await refreshScenesKeepActive();
   document.getElementById("rightVarSel").value = "orig";
   requestRender();
@@ -709,7 +628,7 @@ async function cleanFloaters() {
 
 async function runBoxAction(action, boxNorm) {
   const sc = getCurScene(); if (!sc) return;
-  const res = await fetch("/api/edit/box_action", {
+  const res = await api("/api/edit/box_action", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -719,18 +638,23 @@ async function runBoxAction(action, boxNorm) {
   });
   const d = await res.json();
   document.getElementById("editToast").textContent = d.message || "选区更新完成";
+  if(action==="lock_roi"&&!highlight)toggleRoi();
+  toast(d.message);
+  if(d.status==="empty"){setTool("orbit",$("tool-orbit"));return false;}
+  if(sc.scene_id!==activeId)return false;
   if (action !== "lock_roi") {
+    invalidateEdit();
     await refreshScenesKeepActive();
     document.getElementById("rightVarSel").value = "orig";
   }
   setTool("orbit", document.getElementById("tool-orbit"));
-  requestRender();
+  requestRender();return true;
 }
 
 async function addPinAt(uNorm, vNorm) {
   const sc = getCurScene(); if (!sc) return;
   const lbl = document.getElementById("pinLabelInput").value || "空间标记";
-  const res = await fetch("/api/edit/add_pin", {
+  const res = await api("/api/edit/add_pin", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -746,13 +670,14 @@ async function addPinAt(uNorm, vNorm) {
 
 async function resetSceneEdits() {
   const sc = getCurScene(); if (!sc) return;
-  const res = await fetch("/api/edit/reset", {
+  const res = await api("/api/edit/reset", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scene_id: sc.scene_id })
   });
   const d = await res.json();
   document.getElementById("editToast").textContent = d.message;
+  invalidateEdit();
   await refreshScenesKeepActive();
-  requestRender();
+  resetOrbit();
 }
 
 // Keyframes & Smooth Fly-Through & Video Export
@@ -762,7 +687,7 @@ function renderKeyframeChips() {
   curKeyframes.forEach((kf, idx) => {
     const b = document.createElement("button");
     b.className = "btn btn-sec btn-inline";
-    b.textContent = `📍${kf.name}`;
+    b.textContent = `${kf.name}`;
     b.onclick = () => flyToPose(kf, 600);
     box.appendChild(b);
   });
@@ -770,7 +695,7 @@ function renderKeyframeChips() {
 
 async function saveKeyframe() {
   const sc = getCurScene(); if (!sc) return;
-  const res = await fetch("/api/keyframes/save", {
+  const res = await api("/api/keyframes/save", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ scene_id: sc.scene_id, yaw_deg: yaw, pitch_deg: pitch, zoom, pan_x: panX, pan_y: panY, view_idx: viewIdx })
@@ -782,13 +707,14 @@ async function saveKeyframe() {
 
 async function clearKeyframes() {
   const sc = getCurScene(); if (!sc) return;
-  await fetch("/api/keyframes/clear", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scene_id: sc.scene_id }) });
+  await api("/api/keyframes/clear", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scene_id: sc.scene_id }) });
   curKeyframes = [];
   renderKeyframeChips();
 }
 
 function flyToPose(targetKf, durMs = 700) {
   return new Promise(resolve => {
+    viewIdx=targetKf.view_idx??0; $("viewIdxLabel").textContent=viewIdx; $("viewIdxSlider").value=viewIdx;
     const sy = yaw, sp = pitch, sz = zoom, spx = panX, spy = panY;
     const ey = targetKf.yaw_deg, ep = targetKf.pitch_deg, ez = targetKf.zoom, epx = targetKf.pan_x || 0, epy = targetKf.pan_y || 0;
     const t0 = performance.now();
@@ -819,9 +745,9 @@ async function playKeyframeTour() {
 async function exportShowcaseVideo() {
   const sc = getCurScene(); if (!sc) return;
   const btn = document.getElementById("btnExportVideo");
-  btn.disabled = true; btn.textContent = "⏳ GPU 渲染对比大片中...";
+  btn.disabled = true; btn.textContent = "渲染中…";
   try {
-    const res = await fetch("/api/export_video", {
+    const res = await api("/api/export_video", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -836,17 +762,18 @@ async function exportShowcaseVideo() {
     document.getElementById("gifPreviewImg").src = d.gif_url + "?t=" + Date.now();
     document.getElementById("videoLinksBox").innerHTML = `
       <b>360° 动态卷帘对比短片渲染成功！</b>（${d.num_frames} 帧，耗时 ${d.render_time_s}s）<br/>
-      <a href="${d.mp4_url}" target="_blank" style="color:#38bdf8;font-weight:700;">▶ 下载高清 MP4 视频 (${d.mp4_kb} KB)</a>
+      <a href="${d.mp4_url}" target="_blank" style="color:#6fe4c0;font-weight:700;">▶ 下载高清 MP4 视频 (${d.mp4_kb} KB)</a>
       &nbsp;&nbsp;|&nbsp;&nbsp;
       <a href="${d.gif_url}" target="_blank" style="color:#4ade80;font-weight:700;">▶ 下载循环 GIF 动图 (${d.gif_kb} KB，可直接拖入 PPT)</a>`;
   } finally {
-    btn.disabled = false; btn.textContent = "🎬 导出 360° 卷帘对比 MP4/GIF";
+    btn.disabled = false; btn.textContent = "导出视频";
   }
 }
 
 // Creator Tab (Video / Multi-Photo / External PLY)
 let jobPollTimer = null;
 async function startVideoCreate(useSample) {
+  if(useSample){sourceChosen=false;sampleFrames()}
   const fd = new FormData();
   fd.append("use_sample", useSample ? "true" : "false");
   fd.append("preset", document.getElementById("vidPreset").value);
@@ -857,7 +784,7 @@ async function startVideoCreate(useSample) {
     fd.append("file", f);
   }
   document.getElementById("createStatus").textContent = "正在抽取抗模糊关键帧并启动重建...";
-  const res = await fetch("/api/create/from_video", { method: "POST", body: fd });
+  const res = await api("/api/create/from_video", { method: "POST", body: fd });
   const d = await res.json();
   pollJob(d.job_id);
 }
@@ -869,7 +796,7 @@ async function startPhotosCreate() {
   for (const f of files) fd.append("files", f);
   fd.append("preset", document.getElementById("vidPreset").value);
   fd.append("target_mb", document.getElementById("vidTargetMb").value);
-  const res = await fetch("/api/create/from_photos", { method: "POST", body: fd });
+  const res = await api("/api/create/from_photos", { method: "POST", body: fd });
   const d = await res.json();
   pollJob(d.job_id);
 }
@@ -881,9 +808,9 @@ async function importExternalPly() {
   fd.append("file", f);
   fd.append("target_mb", document.getElementById("vidTargetMb").value);
   document.getElementById("createStatus").textContent = "正在解析外部 .ply 并执行边缘保护压缩...";
-  const res = await fetch("/api/create/import_ply", { method: "POST", body: fd });
+  const res = await api("/api/create/import_ply", { method: "POST", body: fd });
   const d = await res.json();
-  document.getElementById("createStatus").innerHTML = `✅ 导入完成！<b>${d.scene_id}</b>：${d.orig_mb} MB → <b>${d.compressed_mb} MB (${d.ratio}×)</b>`;
+  document.getElementById("createStatus").innerHTML = ` 导入完成！<b>${d.scene_id}</b>：${d.orig_mb} MB → <b>${d.compressed_mb} MB (${d.ratio}×)</b>`;
   await refreshScenesKeepActive();
   document.getElementById("sceneSel").value = d.scene_id;
   onSceneChange();
@@ -901,18 +828,27 @@ function drawCreatePsnrSvg(hist) {
   const sy = y => H - pad - ((y - minY) / Math.max(maxY - minY, 1)) * (H - 2 * pad);
   const pathD = hist.map((p, i) => `${i===0?'M':'L'}${sx(p.step).toFixed(1)},${sy(p.psnr_db).toFixed(1)}`).join(" ");
   box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;background:#070b14;border-radius:7px;border:1px solid rgba(148,163,184,0.2);">
-    <path d="${pathD}" fill="none" stroke="#38bdf8" stroke-width="2.2"/>
+    <path d="${pathD}" fill="none" stroke="#6fe4c0" stroke-width="2.2"/>
     <text x="${W/2}" y="${H-6}" fill="#94a3b8" font-size="10" text-anchor="middle">实时生长训练步数 Step (最新 ${hist[hist.length-1].psnr_db} dB)</text></svg>`;
 }
 
 function pollJob(jobId) {
+  $("createPreviewWrap").hidden=true;
+  $("createPsnrSvg").replaceChildren();
+  $("createProgBar").style.width="0%";
+  $("createStatus").textContent="素材已提交，正在准备重建…";
   if (jobPollTimer) clearInterval(jobPollTimer);
   jobPollTimer = setInterval(async () => {
-    const res = await fetch(`/api/create/job/${jobId}`);
+    const res = await api(`/api/create/job/${jobId}`);
     const j = await res.json();
     document.getElementById("createStatus").textContent = j.message;
     document.getElementById("createProgBar").style.width = `${Math.round((j.progress || 0) * 100)}%`;
     if (j.preview_b64) {
+      $("createPreviewWrap").hidden=false;
+      $("inputStage").hidden=true;
+      $("inputStrip").hidden=true;
+      $("inputHeader").hidden=true;
+      $("sourceVideo").pause();
       const im = document.getElementById("createPreviewImg");
       im.src = "data:image/jpeg;base64," + j.preview_b64;
       im.style.display = "block";
@@ -922,7 +858,7 @@ function pollJob(jobId) {
     if (j.status === "done" || j.status === "error") {
       clearInterval(jobPollTimer);
       if (j.status === "done" && j.created_scene_id) {
-        const sRes = await fetch("/api/scenes");
+        const sRes = await api("/api/scenes");
         const sData = await sRes.json();
         SCENES = sData.scenes;
         populateScenes(j.created_scene_id);
@@ -935,10 +871,11 @@ function pollJob(jobId) {
 // Tab 3: Compress
 async function runLiveCompress() {
   const sc = getCurScene(); if (!sc) return;
+  const budget=Number($("targetMbSlider").value);
   const btn = document.getElementById("btnRunCompress");
-  btn.disabled = true; btn.textContent = "正在求解 0-1 ILP 并生成 .mesongs + .msgp...";
+  btn.disabled = true; btn.textContent = "正在编码…";
   try {
-    const res = await fetch("/api/compress", {
+    const res = await api("/api/compress", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -952,19 +889,23 @@ async function runLiveCompress() {
       })
     });
     const d = await res.json();
-    const psnrTxt = d.eval.mean_psnr_db !== null ? `${d.eval.mean_psnr_db.toFixed(2)} dB (EdgeROI ${d.eval.mean_edge_roi_psnr_db.toFixed(2)} dB)` : "单图无多视角真值";
+    if(sc.scene_id!==activeId)return;
+    const psnrTxt = d.eval.mean_psnr_db !== null ? `${d.eval.mean_psnr_db.toFixed(2)} dB (EdgeROI ${d.eval.mean_edge_roi_psnr_db.toFixed(2)} dB)` : "无多视角真值";
     document.getElementById("compResultBox").innerHTML = `
       <div style="background:rgba(34,197,94,0.12);border:1px solid rgba(34,197,94,0.4);padding:9px;border-radius:8px;">
-        <b>双格式磁盘落盘成功！</b><br/>
-        主包 <code>${d.file_path}</code>：<b>${d.disk_mb.toFixed(3)} MB</b>（压缩 <b>${d.ratio}×</b>）<br/>
+        <b>预算 ${budget.toFixed(2)} MB · 主包 ${d.total_bytes<=budget*1048576?"符合预算":"超出预算"}</b> · 复核重编码 ${d.budget_retries||0} 次 · 实际保留 ${(100*d.kept_gaussians/sc.orig_gaussians).toFixed(1)}%<br/>
+        主包 <code>.mesongs</code>：<b>${d.disk_mb.toFixed(3)} MB</b>（压缩 <b>${d.ratio}×</b>）<br/>
         渐进流 <code>.msgp</code> 累计层级：<b>${(d.prog_cumulative_mb || []).map((v,i)=>`L${i}:${v.toFixed(2)}MB`).join(" → ")}</b><br/>
         保留高斯：${d.kept_gaussians.toLocaleString()}（其中 ROI 锁保 ${d.roi_kept_gaussians || 0}）· 画质：<b>${psnrTxt}</b>
+        <button class="btn btn-sec" style="margin-top:9px" onclick="switchTab('viewer',document.querySelector('.tab-btn'))">返回视口对比新模型</button>
       </div>`;
     if (d.plan) {
       document.getElementById("ilpPlanBox").innerHTML = `
-        ILP 求解 <b>${d.plan.solve_time_ms} ms</b> · 保留率 τ=<b>${d.plan.prune_keep_ratio}</b> ·
+        ILP 初始方案 · 求解 <b>${d.plan.solve_time_ms} ms</b> · 保留率 τ=<b>${d.plan.prune_keep_ratio}</b> ·
         八叉树 D=<b>${d.plan.octree_depth}</b> · [sh0:${d.plan.sh0_bits}b, scale:${d.plan.scale_bits}b, euler:${d.plan.euler_bits}b, opa:${d.plan.opacity_bits}b] ·
-        shN_ratio=<b>${d.plan.shN_keep_ratio}</b>`;
+        shN_ratio=<b>${d.plan.shN_keep_ratio}</b>
+        <br>最终编码 · D=${d.actual_config.octree_depth}，颜色 / 尺度 / 旋转 / 透明度位宽分别为
+        ${[d.actual_config.sh0_bits,d.actual_config.scale_bits,d.actual_config.euler_bits,d.actual_config.opacity_bits].join(" / ")} bit`;
     }
     const chNames = { shN: "高阶球谐 VQ", xyz: "Morton 坐标", scales: "尺度量化", rot: "欧拉角旋转", sh0: "直流色 sh0", opacity: "不透明度", header_meta: "元数据头" };
     let barsHtml = "";
@@ -975,10 +916,13 @@ async function runLiveCompress() {
     }
     document.getElementById("channelBars").innerHTML = barsHtml;
     await refreshScenesKeepActive();
+    $("leftVarSel").value="orig";
     document.getElementById("rightVarSel").value = "live_custom";
+    if(highlight)toggleRoi();
+    $("compResultBox").scrollIntoView({block:"nearest"});
     requestRender();
   } finally {
-    btn.disabled = false; btn.textContent = "立即执行 0-1 ILP 规划 + 真实二进制 & 渐进封包";
+    btn.disabled = false; btn.textContent = "压缩并封包";
   }
 }
 
@@ -989,11 +933,12 @@ async function runProgressivePk() {
   if (pkTimer) clearInterval(pkTimer);
   const btn = document.getElementById("btnRunPk");
   btn.disabled = true; btn.textContent = "正在真实截断解码 L0/L1/L2...";
-  const d = await fetch("/api/progressive_pk", {
+  let d;try{d = await api("/api/progressive_pk", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ scene_id: sc.scene_id, yaw_deg: yaw, pitch_deg: pitch, zoom, pan_x: panX, pan_y: panY, view_idx: viewIdx })
   }).then(r => r.json());
-  btn.disabled = false; btn.textContent = "▶ 重新播放弱网加载 PK";
+  } finally {btn.disabled=false;btn.textContent="重新模拟";}
+  if(activeId!==sc.scene_id)return;
 
   const bwKBs = parseFloat(document.getElementById("pkBwSel").value) || 500;
   const totalKB = d.total_bytes / 1024.0;
@@ -1008,8 +953,8 @@ async function runProgressivePk() {
   let shownLayer = -1;
 
   // Draw comparison stats table & curve
-  const maxP = Math.max(...layers.map(l => l.psnr_db || 25));
-  let chartHtml = `<div style="color:#7dd3fc;font-weight:700;margin-bottom:6px;">真实字节前缀截断实测 (${bwKBs} KB/s 弱网)</div>`;
+
+  let chartHtml = `<div style="color:#83e4c6;font-weight:700;margin-bottom:6px;">真实字节前缀截断实测 (${bwKBs} KB/s 弱网)</div>`;
   layers.forEach(l => {
     const arrivalS = (l.bytes / 1024.0) / bwKBs;
     const pTxt = l.psnr_db !== null ? `${l.psnr_db} dB` : `${l.num_gaussians.toLocaleString()}点`;
@@ -1017,23 +962,23 @@ async function runProgressivePk() {
       <b>L${l.layer}</b> · 到达 <b>${arrivalS.toFixed(2)}s</b> · ${l.mb.toFixed(2)}MB (${l.pct_bytes}%) · 解码 ${l.decode_ms}ms · <b>${pTxt}</b>
     </div>`;
   });
-  const ttffGain = (totalDurS / Math.max((layers[0].bytes / 1024.0) / bwKBs, 0.05)).toFixed(1);
-  chartHtml += `<div style="color:#4ade80;font-weight:700;margin-top:6px;">🚀 首屏亮屏提速：${ttffGain}×（0.2s 级即交互 vs 干等 ${totalDurS.toFixed(2)}s）</div>`;
+  const ttffGain = (totalDurS / Math.max((layers[0].bytes / 1024.0) / bwKBs, 0.000001)).toFixed(1);
+  chartHtml += `<div style="color:#4ade80;font-weight:700;margin-top:6px;">整包 / 首层传输时间 ${ttffGain}× · 整包 ${totalDurS.toFixed(2)} s</div><p>仅按字节量和带宽估算，未计解码与网络延迟。PSNR 对应所选预设机位真值。</p>`;
   document.getElementById("pkChartBox").innerHTML = chartHtml;
 
   pkTimer = setInterval(() => {
     const elS = (performance.now() - tStart) / 1000.0;
     const dlKB = Math.min(totalKB, elS * bwKBs);
-    const pct = Math.min(100, Math.round(100 * dlKB / Math.max(totalKB, 1)));
+    const pct = Math.min(100, Math.floor(100 * dlKB / totalKB));
     document.getElementById("pkLeftBar").style.width = pct + "%";
     document.getElementById("pkRightBar").style.width = pct + "%";
 
     if (pct < 100) {
-      document.getElementById("pkLeftPct").textContent = `黑屏下载中 ${pct}% (${elS.toFixed(1)}s)`;
+      document.getElementById("pkLeftPct").textContent = `等待中 ${pct}% (${elS.toFixed(1)}s)`;
     } else {
       lWait.style.display = "none"; lImg.style.display = "block";
       lImg.src = "data:image/jpeg;base64," + layers[layers.length - 1].img_b64;
-      document.getElementById("pkLeftPct").textContent = `全部完工 (${totalDurS.toFixed(2)}s)`;
+      document.getElementById("pkLeftPct").textContent = `完整显示 (${totalDurS.toFixed(2)}s)`;
     }
 
     let curL = -1;
@@ -1045,17 +990,18 @@ async function runProgressivePk() {
       rImg.src = "data:image/jpeg;base64," + lay.img_b64;
       document.getElementById("pkRightPct").textContent = `L${lay.layer} 已显示 (${elS.toFixed(2)}s, ${lay.pct_bytes}%)`;
     }
-    if (pct >= 100) clearInterval(pkTimer);
+    if (dlKB >= totalKB) clearInterval(pkTimer);
   }, 50);
 }
 
 async function runLiveAblation() {
   const sc = getCurScene();
-  const sid = (sc && !sc.is_mobile && EXP_SUMMARY.scenes && EXP_SUMMARY.scenes[sc.scene_id]) ? sc.scene_id : "poster_hd";
+  if(!sc?.num_test_views)return toast("此场景没有多视角真值，请选择基准场景");
+  const sid=sc.scene_id;
   const btn = document.getElementById("btnRunAblation");
   btn.disabled = true; btn.textContent = "正在运行实时消融重编码...";
   try {
-    const res = await fetch("/api/ablation", {
+    const res = await api("/api/ablation", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         scene_id: sid, prune_keep_ratio: 0.34,
@@ -1067,6 +1013,7 @@ async function runLiveAblation() {
       })
     });
     const d = await res.json();
+    if(activeId!==sid)return;
     document.getElementById("ablationResult").innerHTML = `
       真实体积：<b>${d.disk_mb.toFixed(2)} MB (${d.ratio}×)</b> ·
       全局 PSNR：<b>${d.mean_psnr_db} dB</b> · SSIM：<b>${d.mean_ssim}</b> ·
@@ -1075,21 +1022,21 @@ async function runLiveAblation() {
     im.src = "data:image/jpeg;base64," + d.preview_b64;
     im.style.display = "block";
   } finally {
-    btn.disabled = false; btn.textContent = "实时重编码并测算未见测试集指标";
+    btn.disabled = false; btn.textContent = "重编码并评测测试视图";
   }
 }
 
 function drawRdSvg() {
   const sc = getCurScene();
   const box = document.getElementById("rdSvgBox");
-  const sid = (sc && EXP_SUMMARY.scenes && EXP_SUMMARY.scenes[sc.scene_id]) ? sc.scene_id : "poster_hd";
+  const sid=sc?.scene_id;
   const scData = EXP_SUMMARY.scenes && EXP_SUMMARY.scenes[sid];
   if (!scData || !scData.rd_points) {
     box.innerHTML = "<div style='color:#94a3b8;font-size:12px;'>暂无率失真曲线数据。</div>";
     return;
   }
-  const W = 520, H = 285, pad = 42;
-  const methods = [["baseline", "朴素基线", "#94a3b8"], ["vanilla_mesongs", "Vanilla MesonGS", "#f59e0b"], ["ours_no_ilp", "仅边缘保护", "#38bdf8"], ["ours_full", "本文完整版", "#f43f5e"]];
+  const W = 520, H = 285, pad = 48;
+  const methods = [["baseline", "朴素基线", "#94a3b8"], ["vanilla_mesongs", "MesonGS 复现", "#f59e0b"], ["ours_no_ilp", "仅边缘保护", "#6fe4c0"], ["ours_full", "边缘 + 定容", "#f43f5e"]];
   let allPts = [];
   methods.forEach(([k]) => { (scData.rd_points[k] || []).forEach(p => allPts.push(p)); });
   const minX = 0, maxX = Math.max(...allPts.map(p => p.disk_mb)) * 1.08;
@@ -1105,13 +1052,17 @@ function drawRdSvg() {
     svg += `<line x1="${pad}" y1="${yy}" x2="${W-pad}" y2="${yy}" stroke="rgba(148,163,184,0.15)" stroke-dasharray="3,3"/>`;
     svg += `<text x="${pad-6}" y="${yy+4}" fill="#94a3b8" font-size="10" text-anchor="end">${val}</text>`;
   }
+  for(let i=0;i<=5;i++){
+    const mb=maxX*i/5;
+    svg+=`<text x="${sx(mb)}" y="${H-pad+15}" fill="#aaa" font-size="11" text-anchor="middle">${mb.toFixed(2)}</text>`;
+  }
   methods.forEach(([k, lbl, col], idx) => {
     const pts = [...(scData.rd_points[k] || [])].sort((a, b) => a.disk_mb - b.disk_mb);
     if (!pts.length) return;
     const dStr = pts.map((p, i) => `${i===0?'M':'L'}${sx(p.disk_mb).toFixed(1)},${sy(p.mean_psnr_db).toFixed(1)}`).join(" ");
     svg += `<path d="${dStr}" fill="none" stroke="${col}" stroke-width="2.2"/>`;
-    pts.forEach(p => { svg += `<circle cx="${sx(p.disk_mb).toFixed(1)}" cy="${sy(p.mean_psnr_db).toFixed(1)}" r="3.5" fill="${col}"/>`; });
-    svg += `<rect x="${W-145}" y="${16+idx*16}" width="10" height="4" fill="${col}"/><text x="${W-130}" y="${21+idx*16}" fill="#e2e8f0" font-size="10.5">${lbl}</text>`;
+    pts.forEach(p => { svg += `<circle cx="${sx(p.disk_mb).toFixed(1)}" cy="${sy(p.mean_psnr_db).toFixed(1)}" r="4" fill="${col}"><title>${lbl}　${p.disk_mb.toFixed(3)} MB　${p.mean_psnr_db.toFixed(2)} dB</title></circle>`; });
+    svg += `<rect x="${pad+idx*111}" y="17" width="10" height="4" fill="${col}"/><text x="${pad+15+idx*111}" y="23" fill="#e2e8f0" font-size="11">${lbl}</text>`;
   });
   svg += `<text x="${W/2}" y="${H-10}" fill="#94a3b8" font-size="11" text-anchor="middle">真实 .mesongs 磁盘大小 (MB) · ${sid}</text>`;
   svg += `<text x="14" y="${H/2}" fill="#94a3b8" font-size="11" transform="rotate(-90 14 ${H/2})" text-anchor="middle">PSNR (dB)</text></svg>`;
@@ -1122,8 +1073,11 @@ async function refreshQr() {
   const ipSel = document.getElementById("ipSel");
   const chosenIp = ipSel.value || "";
   const port = location.port || 8080;
-  const res = await fetch(`/api/network_info?port=${port}` + (chosenIp ? `&ip=${encodeURIComponent(chosenIp)}` : ""));
+  const res = await api(`/api/network_info?port=${port}` + (chosenIp ? `&ip=${encodeURIComponent(chosenIp)}` : ""));
   const d = await res.json();
+  $("localOnly").hidden=!d.local_only;
+  document.querySelectorAll(".qr-box, #ipSel, label[for=ipSel]").forEach(el=>el.hidden=!!d.local_only);
+  if(d.local_only)return;
   if (ipSel.options.length === 0) {
     d.ips.forEach(ip => { const o = document.createElement("option"); o.value = ip; o.textContent = ip; ipSel.appendChild(o); });
     ipSel.value = d.active_ip;
@@ -1135,11 +1089,12 @@ async function refreshQr() {
 
 async function pollMobileUpdates() {
   try {
-    const res = await fetch("/api/network_info");
+    if($("trial").open||dragState)return;
+    const res = await api("/api/network_info");
     const d = await res.json();
     if (d.latest_mobile_scene_id && d.latest_mobile_scene_id !== lastKnownMobileId) {
       lastKnownMobileId = d.latest_mobile_scene_id;
-      const sRes = await fetch("/api/scenes");
+      const sRes = await api("/api/scenes");
       const sData = await sRes.json();
       SCENES = sData.scenes;
       populateScenes(lastKnownMobileId);
@@ -1154,20 +1109,31 @@ async function pollMobileUpdates() {
 async function exportOfflineHtml() {
   const sc = getCurScene(); if (!sc) return;
   const rv = document.getElementById("rightVarSel").value;
-  const res = await fetch("/api/export_html", {
+  const res = await api("/api/export_html", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ scene_id: sc.scene_id, variant_id: rv })
+    body: JSON.stringify({ ...pose(), variant_id: rv })
   });
   const d = await res.json();
   document.getElementById("exportResultBox").innerHTML = `
     <div style="background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.4);padding:10px;border-radius:8px;">
       <b>渐进式离线单文件导出成功！</b><br/>
       文件：<code>${d.filename}</code>（<b>${d.html_mb.toFixed(2)} MB</b>，分层 ${(d.layer_counts||[]).join("/")} 高斯）<br/>
-      <a href="${d.download_url}" target="_blank" style="color:#38bdf8;font-weight:700;display:inline-block;margin-top:6px;">▶ 点击打开 / 下载渐进式离线 3D 网页</a>
+      <a href="${d.download_url}" target="_blank" style="color:#6fe4c0;font-weight:700;display:inline-block;margin-top:6px;">▶ 点击打开 / 下载渐进式离线 3D 网页</a>
     </div>`;
 }
 
-init();
+</script>
+<dialog id="trial">
+  <div class="row"><small>LiteGS Studio　 /　 ROI LAB</small><button onclick="$('trial').close()" data-icon="close" aria-label="关闭"></button></div>
+  <div id="trialResult"></div>
+  <div class="actions"><button class="btn btn-sec" onclick="downloadTrial()">保存实验记录</button><button class="btn btn-sec" onclick="useTrialRegion()">整框加入定容压缩</button><button class="btn" onclick="applyPair()">在三维视口对比 A / B</button></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script src="/static/studio.js"></script>
+<script src="/static/workspace.js"></script>
+<script>
+if(typeof syncView==="function")init();
+else document.body.textContent="当前端口仍是旧服务，或界面资源未载入。请双击新版「启动交互展台.bat」，使用自动打开的新端口。";
 </script>
 </body>
 </html>

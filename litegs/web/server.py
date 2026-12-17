@@ -1,4 +1,4 @@
-"""FastAPI backend for LiteGS-Studio v2.0 workbench: 3D editing, ROI compression, progressive streaming, video/PLY creator, and mobile sync."""
+"""FastAPI backend for LiteGS-Studio v3.1 workbench: 3D editing, ROI compression, progressive streaming, video/PLY creator, and mobile sync."""
 
 from __future__ import annotations
 
@@ -15,9 +15,13 @@ import uuid
 
 import cv2
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
+from starlette.background import BackgroundTask
+from litegs.web.adaptive import refine
 import numpy as np
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from fastapi.staticfiles import StaticFiles
+from litegs.web.roi_trial import compare_roi
 import qrcode
 import torch
 from gsplat import rasterization
@@ -91,7 +95,32 @@ class SceneState:
         self.prog_file_path: Path | None = None
         self.edit_summary: str = ""
         self.variants: dict[str, dict] = {}
+        self.history = []
+        self.future = []
+        self.selection = None
+        self.base_variants = {}
+        self.base_prog = None
         self.reset_orig_variant()
+
+    def snapshot(self):
+        return self.selection, self.roi_mask, self.edit_summary
+
+    def record_subset(self, indices):
+        self.history = self.history[-7:] + [self.snapshot()]
+        self.future.clear()
+        self.selection = indices if self.selection is None else self.selection[indices]
+
+    def refresh_edit(self):
+        self.importance = None
+        self.prog_file_path = None
+        self.variants = {}
+        self.reset_orig_variant()
+        if self.selection is None:
+            self.variants.update(self.base_variants)
+            self.prog_file_path = self.base_prog
+        else:
+            self.variants["before"] = dict(self.base_variants["orig"], variant_id="before", label="编辑前")
+            self.variants["orig"]["label"] = "编辑后"
 
     def _update_bounds(self) -> None:
         if self.orig_model.num_gaussians > 0:
@@ -127,6 +156,7 @@ class StudioManager:
         self.experiment_summary: dict = {}
         self.jobs: dict[str, dict] = {}
         self.port: int = 8080
+        self.local_only = False
 
     def load_initial_scenes(self) -> None:
         summary_p = ROOT / "outputs" / "metrics" / "experiment_summary.json"
@@ -155,7 +185,8 @@ class StudioManager:
             emasks = compute_edge_roi_masks(sdata, top_frac=0.20)
             orig_model = load_ply(ply_path)
             orig_mb = ply_path.stat().st_size / (1024.0 * 1024.0)
-            default_vm = sdata["test"][0]["viewmat"].detach().cpu().numpy()
+            start = {"poster_hd": 9, "bonsai_hd": 8, "dozer_hd": 1}.get(scene_id, 0)
+            default_vm = sdata["test"][min(start, len(sdata["test"]) - 1)]["viewmat"].detach().cpu().numpy()
 
             st = SceneState(
                 scene_id=scene_id,
@@ -198,6 +229,8 @@ class StudioManager:
             prog_p = ROOT / "outputs" / "compressed" / f"{scene_id}_ours_prog.msgp"
             if prog_p.exists():
                 st.prog_file_path = prog_p
+            st.base_variants = st.variants.copy()
+            st.base_prog = st.prog_file_path
             self.scenes[scene_id] = st
 
 
@@ -214,7 +247,8 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="LiteGS-Studio v2.0 Interactive Workbench", lifespan=lifespan)
+app = FastAPI(title="LiteGS-Studio v3.1 Interactive Workbench", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 def _get_ipv4_candidates() -> list[str]:
@@ -315,6 +349,8 @@ def _render_variant_mode(
         )
         return (torch.clamp(renders[0], 0.0, 1.0).cpu().numpy() * 255.0).round().astype(np.uint8)
 
+    if render_mode == "prune_map" and variant_id == "before":
+        return _render_variant_mode(st, "before", vm, K, w, h, "rgb")
     if render_mode == "prune_map":
         n0 = st.orig_model.num_gaussians
         cols = torch.zeros((n0, 3), dtype=torch.float32, device="cuda")
@@ -410,6 +446,7 @@ class RenderPairReq(BaseModel):
     pan_y: float = 0.0
     view_idx: int = 0
     render_mode: str = "rgb"
+    highlight_roi: bool = True
 
 
 class BoxActionReq(BaseModel):
@@ -465,9 +502,115 @@ class ProgressivePkReq(BaseModel):
     view_idx: int = 0
 
 
+class TrialRequest(ProgressivePkReq):
+    box_norm: list[float]
+    fraction: float = Field(default=0.10, ge=0.03, le=0.5)
+
+
+@app.post("/api/roi_trial")
+def roi_trial(req: TrialRequest):
+    st = STUDIO.scenes.get(req.scene_id)
+    if st is None:
+        raise HTTPException(404, "场景不存在")
+    with STUDIO.gpu_lock:
+        vm = _build_orbit_viewmat(st, req.yaw_deg, req.pitch_deg, req.zoom, req.pan_x, req.pan_y, req.view_idx)
+        return compare_roi(st, vm, req.box_norm, req.fraction)
+
+
+@app.post("/api/edit/clear_roi")
+def clear_roi(req: SceneIdReq):
+    st = STUDIO.scenes.get(req.scene_id)
+    if st is None:
+        raise HTTPException(404, "场景不存在")
+    with STUDIO.gpu_lock:
+        st.roi_mask = None
+        st.edit_summary = ""
+    return {"roi_count": 0}
+
+
+class RefineRequest(TrialRequest):
+    tolerance: float = Field(default=0.3, ge=0, le=3)
+
+
+@app.post("/api/refine")
+def adaptive_roi(req: RefineRequest):
+    st = STUDIO.scenes.get(req.scene_id)
+    if st is None:
+        raise HTTPException(404, "场景不存在")
+    with STUDIO.gpu_lock:
+        vm = _build_orbit_viewmat(st, req.yaw_deg, req.pitch_deg, req.zoom, req.pan_x, req.pan_y, req.view_idx)
+        return refine(st, vm, req)
+
+
+@app.post("/api/edit/history/{direction}")
+def edit_history(direction: str, req: SceneIdReq):
+    st = STUDIO.scenes.get(req.scene_id)
+    if not st or direction not in ("undo", "redo"):
+        raise HTTPException(404, "场景或操作不存在")
+    with STUDIO.gpu_lock:
+        src, dst = (st.history, st.future) if direction == "undo" else (st.future, st.history)
+        if not src:
+            raise HTTPException(409, "没有可恢复的编辑")
+        dst.append(st.snapshot())
+        st.selection, st.roi_mask, st.edit_summary = src.pop()
+        st.orig_model = st.base_orig_model if st.selection is None else st.base_orig_model.subset(st.selection)
+        st.refresh_edit()
+        return {"points": st.orig_model.num_gaussians}
+
+
+@app.get("/api/sample_frames")
+def sample_frames():
+    """A short contact sheet from the same local video the job will use."""
+    video = cv2.VideoCapture(str(ROOT / "outputs/samples/sample_ring_video.mp4"))
+    frames = []
+    try:
+        count = int(video.get(cv2.CAP_PROP_FRAME_COUNT))
+        for idx in np.linspace(0, max(0, count-1), min(8, count), dtype=int):
+            video.set(cv2.CAP_PROP_POS_FRAMES, int(idx))
+            success, bgr = video.read()
+            if success:
+                frames.append(_encode_jpg_b64(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)))
+    finally:
+        video.release()
+    return frames
+
+
+@app.get("/api/frames/{scene_id}")
+def test_frames(scene_id: str):
+    st = STUDIO.scenes.get(scene_id)
+    if not st or not st.scene_data:
+        return []
+    frames = []
+    for v in st.scene_data["test"]:
+        frame = (v["image"].clamp(0,1)*255).byte().cpu().numpy()
+        scale = 144 / max(frame.shape[:2])
+        thumb = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        frames.append(_encode_jpg_b64(thumb))
+    return frames
+
+
+@app.get("/api/model/{scene_id}/{variant}/{fmt}")
+def model_file(scene_id: str, variant: str, fmt: str):
+    st = STUDIO.scenes.get(scene_id)
+    var = st.variants.get(variant) if st else None
+    if not var:
+        raise HTTPException(404, "该版本已失效，请切换模型")
+    filename = f"LiteGS-{variant}.{fmt}"
+    if fmt == "ply":
+        path = ROOT / "outputs/exports" / (uuid.uuid4().hex + ".ply")
+        save_ply(var["model"], path)
+        return FileResponse(path, filename=filename, background=BackgroundTask(path.unlink, missing_ok=True))
+    if fmt == "mesongs" and (var.get("stream") or var.get("file_path")):
+        with STUDIO.gpu_lock:
+            data = var.get("stream") or Path(var["file_path"]).read_bytes()
+        return Response(data, media_type="application/octet-stream",
+                        headers={"Content-Disposition": f"attachment; filename={filename}"})
+    raise HTTPException(404, "无对应码流")
+
+
 class CompressReq(BaseModel):
     scene_id: str
-    target_mb: float = 2.0
+    target_mb: float = Field(default=2.0, gt=0, le=1024)
     edge_protect: bool = True
     use_raht: bool = True
     use_euler: bool = True
@@ -485,7 +628,8 @@ class AblationReq(BaseModel):
     use_edge_mixed_quant: bool = True
 
 
-class ExportHtmlReq(BaseModel):
+class ExportHtmlReq(ProgressivePkReq):
+    view_idx: int = -1
     scene_id: str
     variant_id: str = "ours_full"
 
@@ -516,7 +660,7 @@ def get_network_info(ip: str | None = None, port: int = 8080):
         "ips": ips,
         "active_ip": active_ip,
         "port": port,
-        "mobile_url": mobile_url,
+        "mobile_url": mobile_url, "local_only": STUDIO.local_only,
         "qr_png_b64": qr_b64,
         "latest_mobile_scene_id": STUDIO.latest_mobile_scene_id,
     }
@@ -530,11 +674,12 @@ def list_scenes():
             {
                 "variant_id": v["variant_id"],
                 "label": v["label"],
+                "encoded": bool(v.get("stream") or v.get("file_path")),
                 "disk_mb": v["disk_mb"],
                 "ratio": v["ratio"],
                 "num_gaussians": v["num_gaussians"],
             }
-            for v in st.variants.values()
+            for v in st.variants.copy().values()
         ]
         n_test = len(st.scene_data["test"]) if st.scene_data is not None else 0
         out.append(
@@ -545,6 +690,7 @@ def list_scenes():
                 "height": st.height,
                 "orig_mb": round(st.orig_mb, 4),
                 "orig_gaussians": st.orig_model.num_gaussians,
+                "undo": len(st.history), "redo": len(st.future),
                 "base_gaussians": st.base_orig_model.num_gaussians,
                 "num_test_views": n_test,
                 "is_mobile": st.is_mobile,
@@ -561,6 +707,7 @@ def list_scenes():
         "latest_mobile_scene_id": STUDIO.latest_mobile_scene_id,
         "experiment_summary": STUDIO.experiment_summary,
         "sample_video_available": sample_vid_exists,
+        "studio_version": 3, "adaptive": True,
     }
 
 
@@ -576,7 +723,7 @@ def render_pair(req: RenderPairReq):
             st, req.left_variant, vm, st.K, st.width, st.height, "rgb" if req.render_mode == "error_heatmap" else req.render_mode
         )
         right_u8 = _render_variant_mode(st, req.right_variant, vm, st.K, st.width, st.height, req.render_mode)
-        if req.render_mode == "rgb" and st.roi_mask is not None and np.any(st.roi_mask):
+        if req.highlight_roi and req.render_mode == "rgb" and st.roi_mask is not None and np.any(st.roi_mask):
             right_u8 = _render_roi_highlight(st, right_u8, vm)
         torch.cuda.synchronize()
         dt_ms = (time.perf_counter() - t0) * 1000.0
@@ -601,12 +748,11 @@ def api_clean_floaters(req: SceneIdReq):
         raise HTTPException(status_code=404, detail="Scene not found")
     with STUDIO.gpu_lock:
         cleaned, keep_idx, info = clean_floaters_sor(st.orig_model)
+        st.record_subset(keep_idx)
         st.orig_model = cleaned
         if st.roi_mask is not None and len(st.roi_mask) == info["before_n"]:
             st.roi_mask = st.roi_mask[keep_idx]
-        st.importance = None
-        st.prog_file_path = None
-        st.reset_orig_variant()
+        st.refresh_edit()
         st.edit_summary = f"已自动清理漂浮噪点：{info['removed_n']:,} 颗（-{info['removed_pct']}%），留存 {info['after_n']:,} 颗纯净高斯"
     return {"status": "ok", **info, "orig_mb": round(st.orig_mb, 3), "message": st.edit_summary}
 
@@ -642,7 +788,7 @@ def api_box_action(req: BoxActionReq):
             else:
                 st.roi_mask = st.roi_mask | sel_mask
             cnt = int(st.roi_mask.sum())
-            st.edit_summary = f"已锁定金色超清保护区：共 {cnt:,} 颗三维高斯（占 {100.0*cnt/max(st.orig_model.num_gaussians,1):.1f}%）"
+            st.edit_summary = f"已加入压缩保护区，共 {cnt:,} 颗三维高斯（占 {100.0*cnt/max(st.orig_model.num_gaussians,1):.1f}%）"
             return {"status": "ok", "selected_gaussians": n_sel, "roi_count": cnt, "message": st.edit_summary}
 
         # crop_subject or erase_box modifies st.orig_model
@@ -652,14 +798,13 @@ def api_box_action(req: BoxActionReq):
             raise HTTPException(status_code=400, detail="Selection would leave fewer than 64 Gaussians")
         keep_idx = np.sort(np.where(keep_mask)[0]).astype(np.int64)
         before_n = st.orig_model.num_gaussians
+        st.record_subset(keep_idx)
         st.orig_model = st.orig_model.subset(keep_idx)
         if st.roi_mask is not None and len(st.roi_mask) == before_n:
             st.roi_mask = st.roi_mask[keep_idx]
         else:
             st.roi_mask = None
-        st.importance = None
-        st.prog_file_path = None
-        st.reset_orig_variant()
+        st.refresh_edit()
         if req.action == "crop_subject":
             st.edit_summary = f"3D 抠主体完成：{before_n:,} → {n_keep:,} 颗高斯（已移除周围 {before_n - n_keep:,} 颗背景）"
         else:
@@ -702,13 +847,19 @@ def api_reset_scene(req: SceneIdReq):
     if st is None:
         raise HTTPException(status_code=404, detail="Scene not found")
     with STUDIO.gpu_lock:
+        st.history.clear()
+        st.future.clear()
+        st.selection = None
         st.orig_model = st.base_orig_model
         st.roi_mask = None
         st.pins = []
         st.importance = None
         st.prog_file_path = None
         st.edit_summary = "已一键还原至最初完整三维模型"
+        st.variants.clear()
         st.reset_orig_variant()
+        st.variants.update(st.base_variants)
+        st.prog_file_path = st.base_prog
     return {"status": "ok", "after_n": st.orig_model.num_gaussians, "orig_mb": round(st.orig_mb, 3), "message": st.edit_summary}
 
 
@@ -799,19 +950,25 @@ def compress_live(req: CompressReq):
             use_shN_vq=req.use_shN_vq,
             finetune_steps=req.finetune_steps,
         )
-        res = compress_model(
-            st.orig_model,
-            out_file,
-            config=cfg,
-            target_mb=req.target_mb,
+        inputs = dict(
             train_views=st.scene_data["train"] if st.scene_data else None,
             K=st.K if st.scene_data else None,
             width=st.width if st.scene_data else None,
             height=st.height if st.scene_data else None,
-            importance=st.importance,
-            roi_mask=st.roi_mask,
-            device="cuda",
+            importance=st.importance, roi_mask=st.roi_mask, device="cuda",
         )
+        res = compress_model(st.orig_model, out_file, config=cfg, target_mb=req.target_mb, **inputs)
+        # The planner estimates rate before fine-tuning. Check the final on-disk
+        # length and keep its allocation while reducing point count if necessary.
+        plan = res["plan"]
+        budget = int(req.target_mb * 2**20)
+        retries = 0
+        while out_file.stat().st_size > budget and retries < 3:
+            cfg = CodecConfig(**res["config"])
+            cfg.prune_keep_ratio = (res["kept_gaussians"] / st.orig_model.num_gaussians
+                                    * budget / out_file.stat().st_size * 0.97)
+            res = compress_model(st.orig_model, out_file, config=cfg, **inputs)
+            retries += 1
         dec_m: GaussianModel = res["decoded_model"]
         prog_cfg = CodecConfig(**res["config"])
         prog_info = encode_progressive_to_file(
@@ -856,7 +1013,9 @@ def compress_live(req: CompressReq):
         "roi_kept_gaussians": res.get("roi_kept_gaussians", 0),
         "encode_time_s": res["encode"]["encode_time_s"],
         "decode_time_s": res["decode_time_s"],
-        "plan": res["plan"],
+        "plan": plan,
+        "budget_retries": retries,
+        "actual_config": res["config"],
         "channel_bytes": res["encode"]["channel_bytes"],
         "eval": {
             "mean_psnr_db": eval_res.get("mean_psnr_db"),
@@ -896,9 +1055,9 @@ def api_progressive_pk(req: ProgressivePkReq):
         total_b = len(raw_all)
         vm = _build_orbit_viewmat(st, req.yaw_deg, req.pitch_deg, req.zoom, req.pan_x, req.pan_y, req.view_idx)
 
-        tv0 = st.scene_data["test"][0] if st.scene_data is not None else None
+        tv0 = st.scene_data["test"][req.view_idx] if st.scene_data and 0 <= req.view_idx < len(st.scene_data["test"]) else None
         layers_out = []
-        layer_labels = ["L0 核心骨架首包 (15%)", "L0+L1 边缘结构锐化 (50%)", "L0+L1+L2 完整高光超清 (100%)"]
+        layer_labels = ["L0 核心层", "L0+L1 结构层", "L0+L1+L2 完整层"]
         for li in range(len(ends)):
             prefix = raw_all[: ends[li]]
             m_li, dmeta = decode_progressive_bytes(prefix, max_layer=li)
@@ -1042,6 +1201,8 @@ def _launch_reconstruction_job(
                     "file_path": str(comp_p),
                     "keep_mask": comp_res["keep_mask_orig_indices"],
                 }
+                st.base_variants = st.variants.copy()
+                st.base_prog = st.prog_file_path
                 STUDIO.scenes[scene_name] = st
                 if from_mobile:
                     STUDIO.latest_mobile_scene_id = scene_name
@@ -1111,6 +1272,8 @@ async def api_import_ply(file: UploadFile = File(...), target_mb: float = Form(1
             "file_path": str(comp_p),
             "keep_mask": res["keep_mask_orig_indices"],
         }
+        st.base_variants = st.variants.copy()
+        st.base_prog = st.prog_file_path
         STUDIO.scenes[sid] = st
 
     return {
@@ -1275,6 +1438,18 @@ def run_live_ablation(req: AblationReq):
     }
 
 
+def preview_scores(model: GaussianModel, view: np.ndarray, st: SceneState) -> np.ndarray:
+    """Prefer visible splats without letting large, distant background blobs dominate."""
+    xyz = model.means @ view[:3, :3].T + view[:3, 3]
+    depth = np.maximum(xyz[:, 2], 0.1)
+    k = st.K.cpu().numpy()
+    uv = np.abs(xyz[:, :2] / depth[:, None] * [k[0, 0], k[1, 1]])
+    visible = (xyz[:, 2] > 0.1) & (uv[:, 0] < st.width * .56) & (uv[:, 1] < st.height * .56)
+    opacity = 1 / (1 + np.exp(-model.opacities.clip(-15, 15)))
+    radius = np.exp(np.median(model.scales, axis=1).clip(-12, 4)) * k[0, 0] / depth
+    return opacity * np.clip(radius, .4, 3.) * np.where(visible, 1., .12)
+
+
 @app.post("/api/export_html")
 def export_html(req: ExportHtmlReq):
     st = STUDIO.scenes.get(req.scene_id)
@@ -1284,23 +1459,28 @@ def export_html(req: ExportHtmlReq):
     fn = f"{req.scene_id}_{var['variant_id']}_offline.html"
     out_p = ROOT / "outputs" / "exports" / fn
 
-    imp_scores = None
-    if st.importance is not None and var.get("keep_mask") is not None and len(var["keep_mask"]) == var["model"].num_gaussians:
-        km = var["keep_mask"]
-        if len(st.importance.score_ours) > int(np.max(km)):
-            imp_scores = st.importance.score_ours[km]
+    def export_pose(pose):
+        return _build_orbit_viewmat(
+            st, pose.yaw_deg, pose.pitch_deg, pose.zoom, pose.pan_x, pose.pan_y, pose.view_idx
+        ).cpu().numpy()
 
+    with STUDIO.gpu_lock:
+        first_pose = export_pose(req)
+        keyframes = [
+            dict(kf, viewmat=export_pose(ProgressivePkReq(scene_id=req.scene_id, **kf)).flatten().tolist())
+            for kf in st.keyframes
+        ]
     info = export_offline_webgl_html(
         var["model"],
         out_p,
         scene_name=st.display_name,
         orig_mb=st.orig_mb,
         compressed_mb=var["disk_mb"],
-        init_viewmat=st.default_viewmat,
+        init_viewmat=first_pose,
         max_points=85000,
         pins=st.pins,
-        keyframes=st.keyframes,
-        importance_scores=imp_scores,
+        keyframes=keyframes,
+        importance_scores=preview_scores(var["model"], first_pose, st),
     )
     return {**info, "download_url": f"/api/download_export/{fn}", "filename": fn}
 
@@ -1321,8 +1501,10 @@ def get_mobile_scene_payload(scene_id: str, variant_id: str = "ours_full"):
     if st is None:
         raise HTTPException(status_code=404, detail="Scene not found")
     var = st.variants.get(variant_id) or st.variants.get("live_custom") or st.variants["orig"]
-    raw_bytes, meta = pack_model_for_webgl(var["model"], max_points=65000)
+    scores = preview_scores(var["model"], st.default_viewmat, st)
+    raw_bytes, meta = pack_model_for_webgl(var["model"], max_points=85000, importance_scores=scores)
     meta["init_viewmat"] = st.default_viewmat.reshape(-1).tolist()
+    meta["focal_ratio"] = float(st.K[0,0]) / max(st.width, st.height)
     return {
         "scene_id": scene_id,
         "display_name": st.display_name,
@@ -1390,6 +1572,8 @@ async def mobile_photo_to_3d(file: UploadFile = File(...), target_mb: float = Fo
             "file_path": str(comp_file),
             "keep_mask": comp_res["keep_mask_orig_indices"],
         }
+        st.base_variants = st.variants.copy()
+        st.base_prog = st.prog_file_path
         STUDIO.scenes[scene_id] = st
         STUDIO.latest_mobile_scene_id = scene_id
 
@@ -1399,6 +1583,7 @@ async def mobile_photo_to_3d(file: UploadFile = File(...), target_mb: float = Fo
 
     gl_raw, gl_meta = pack_model_for_webgl(dec_m, max_points=65000)
     gl_meta["init_viewmat"] = vm_center.reshape(-1).tolist()
+    gl_meta["focal_ratio"] = float(K_np[0,0]) / max(W, H)
 
     return {
         "scene_id": scene_id,
@@ -1418,7 +1603,45 @@ async def mobile_photo_to_3d(file: UploadFile = File(...), target_mb: float = Fo
 def main() -> None:
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=8080, log_level="info")
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--launch", action="store_true", help="Select a free port and open the workbench")
+    parser.add_argument("--host", default="0.0.0.0")
+    args = parser.parse_args()
+    if args.launch:
+        import webbrowser
+        import urllib.request
+
+        for candidate in range(args.port, args.port + 20):
+            with socket.socket() as sock:
+                try:
+                    sock.bind((args.host, candidate))
+                except OSError:
+                    continue
+                args.port = candidate
+                break
+        else:
+            parser.error("No free port available")
+        url = f"http://127.0.0.1:{args.port}"
+        print(f"LiteGS Studio 3.1 · {url}", flush=True)
+
+        def open_when_ready():
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            for _ in range(180):
+                try:
+                    with opener.open(url + "/api/scenes", timeout=1) as response:
+                        if json.load(response).get("studio_version") == 3:
+                            webbrowser.open(url)
+                            return
+                except (OSError, ValueError):
+                    pass
+                time.sleep(0.5)
+
+        threading.Thread(target=open_when_ready, daemon=True).start()
+    STUDIO.local_only = args.host in ("127.0.0.1", "localhost", "::1")
+    STUDIO.port = args.port
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 
 
 if __name__ == "__main__":
