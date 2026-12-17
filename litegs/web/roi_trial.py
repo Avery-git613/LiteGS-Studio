@@ -14,6 +14,7 @@ from litegs.codec.bitstream import CodecConfig, compress_model
 from litegs.codec.importance import compute_importance_scores
 from litegs.scene_editor import select_3d_gaussians_from_2d_box
 from litegs.trainer import render_tensors
+from litegs.web.showcase import allocation
 
 
 def region_metrics(ref, prediction, region):
@@ -86,5 +87,6 @@ def compare_roi(st, vm, box, fraction):
                                  ratio=st.orig_mb * 2**20 / size, num_gaussians=model.num_gaussians, keep_mask=indices)
     st.variants.update(variants)
     return dict(scene_id=st.scene_id, ref_crop=crop(ref), box_px=[x0,y0,x1,y1], resolution=[w,h],
+                allocation=allocation(st, vm, ref, mask, variants["trial_a"]["keep_mask"], variants["trial_b"]["keep_mask"]),
                 selected=int(mask.sum()), source_count=st.orig_model.num_gaussians, config=result["config"],
                 reference="current uncompressed model, RGB float, PSNR capped at 120 dB", rows=rows)

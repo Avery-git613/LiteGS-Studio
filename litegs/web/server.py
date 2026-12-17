@@ -17,7 +17,9 @@ import cv2
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from starlette.background import BackgroundTask
-from litegs.web.adaptive import refine
+from litegs.web.adaptive import refine, reselect
+from litegs.web.ply_views import cameras
+from litegs.web.showcase import formation_frames
 import numpy as np
 from pydantic import BaseModel, Field
 from fastapi.staticfiles import StaticFiles
@@ -84,6 +86,7 @@ class SceneState:
         self.height = height
         self.default_viewmat = default_viewmat
         self.scene_data = scene_data
+        self.camera_views = []
         self.edge_masks = edge_masks
         self.is_mobile = is_mobile
         self.mobile_preview_b64 = mobile_preview_b64
@@ -132,6 +135,7 @@ class SceneState:
             self.radius = 1.5
 
     def reset_orig_variant(self) -> None:
+        self.refinement = None
         self._update_bounds()
         self.orig_tensors = self.orig_model.to_torch("cuda")
         est_mb = round((self.orig_model.num_gaussians * 248.0 + 1800.0) / (1024.0 * 1024.0), 3)
@@ -178,6 +182,8 @@ class StudioManager:
         for scene_id, display in discovered:
             m_path = ROOT / "data" / scene_id / "manifest.json"
             ply_path = ROOT / "outputs" / "models" / f"{scene_id}_baseline.ply"
+            if not ply_path.is_file() and scene_id in display_map:
+                ply_path = ROOT / "ply" / ply_path.name
             if not (m_path.exists() and ply_path.exists()):
                 continue
             manifest = load_scene_manifest(m_path)
@@ -233,6 +239,26 @@ class StudioManager:
             st.base_prog = st.prog_file_path
             self.scenes[scene_id] = st
 
+        # PLY-only distribution. Never pass camera poses off as ground-truth photos.
+        for sid in ("bonsai_hd", "dozer_hd", "poster_hd"):
+            if sid in self.scenes:
+                continue
+            path = ROOT / "ply" / f"{sid}_baseline.ply"
+            if not path.is_file():
+                path = ROOT / "outputs" / "models" / path.name
+            if not path.is_file():
+                continue
+            w, h, K, start, views = cameras(sid)
+            model = load_ply(path)
+            if not model.num_gaussians or not all(np.isfinite(a).all() for a in vars(model).values()):
+                print(f"[WARN] Invalid Gaussian data in {path.name}")
+                continue
+            st = SceneState(sid, display_map[sid], model, path.stat().st_size / 2**20,
+                            torch.as_tensor(K, device="cuda"), w, h, views[start])
+            st.camera_views = views
+            st.base_variants = st.variants.copy()
+            self.scenes[sid] = st
+
 
 STUDIO = StudioManager()
 
@@ -278,6 +304,8 @@ def _get_ipv4_candidates() -> list[str]:
 def _build_orbit_viewmat(st: SceneState, yaw_deg: float, pitch_deg: float, zoom: float, pan_x: float, pan_y: float, view_idx: int) -> torch.Tensor:
     if view_idx >= 0 and st.scene_data is not None and view_idx < len(st.scene_data["test"]):
         base_vm = st.scene_data["test"][view_idx]["viewmat"].detach().cpu().numpy()
+    elif 0 <= view_idx < len(st.camera_views):
+        base_vm = st.camera_views[view_idx]
     else:
         base_vm = st.default_viewmat.copy()
 
@@ -288,6 +316,10 @@ def _build_orbit_viewmat(st: SceneState, yaw_deg: float, pitch_deg: float, zoom:
     t0 = base_vm[:3, 3]
     c0 = -R0.T @ t0
     pivot = st.center + np.array([pan_x, pan_y, 0.0], dtype=np.float32) * st.radius * 0.5
+    if st.camera_views:
+        # Large background splats skew the centroid. Orbit around the optical axis.
+        distance = max(float((st.center - c0) @ R0[2]), .25)
+        pivot = c0 + distance * R0[2]
     rel = c0 - pivot
 
     cy, sy = np.cos(np.deg2rad(yaw_deg)), np.sin(np.deg2rad(yaw_deg))
@@ -298,6 +330,8 @@ def _build_orbit_viewmat(st: SceneState, yaw_deg: float, pitch_deg: float, zoom:
     new_c = pivot + (R_delta @ rel) / max(zoom, 0.2)
     new_R = R0 @ R_delta.T
     new_t = -new_R @ new_c
+    if st.camera_views:
+        new_t[:2] += np.array([pan_x, pan_y]) * distance
     vm = np.eye(4, dtype=np.float32)
     vm[:3, :3] = new_R
     vm[:3, 3] = new_t
@@ -388,15 +422,22 @@ def _render_variant_mode(
         )
         return (torch.clamp(renders[0], 0.0, 1.0).cpu().numpy() * 255.0).round().astype(np.uint8)
 
-    if render_mode == "error_heatmap":
-        ref_t = render_tensors(st.orig_tensors, vm, K, w, h, sh_degree=3)
-        var_t = render_tensors(tensors, vm, K, w, h, sh_degree=3)
-        diff = torch.mean(torch.abs(ref_t - var_t), dim=2).cpu().numpy()
-        heat_u8 = np.clip(diff * 5.0 * 255.0, 0, 255).astype(np.uint8)
-        bgr = cv2.applyColorMap(heat_u8, cv2.COLORMAP_INFERNO)
-        return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-
     raise HTTPException(status_code=400, detail=f"Unknown render_mode: {render_mode}")
+
+
+def _render_error_pair(st: SceneState, left: dict, right: dict, vm: torch.Tensor, gain: int):
+    """Measure the selected A and B before JPEG encoding or any display overlay."""
+    def rgb(variant):
+        return render_tensors(variant["tensors"], vm, st.K, st.width, st.height, sh_degree=3)
+
+    a = rgb(left)
+    b = a if left is right else rgb(right)
+    diff = (a - b).abs().mean(dim=2).cpu().numpy() * 255.0
+    level = np.clip(diff * gain, 0, 255).round().astype(np.uint8)
+    heatmap = cv2.applyColorMap(level, cv2.COLORMAP_INFERNO)
+    stats = {"mae_255": float(diff.mean()), "gain": gain, "visible": bool(level.any())}
+    left_u8 = (a.cpu().numpy() * 255.0).round().clip(0, 255).astype(np.uint8)
+    return left_u8, cv2.cvtColor(heatmap, cv2.COLOR_BGR2RGB), stats
 
 
 def _render_roi_highlight(st: SceneState, u8_img: np.ndarray, vm: torch.Tensor) -> np.ndarray:
@@ -447,6 +488,7 @@ class RenderPairReq(BaseModel):
     view_idx: int = 0
     render_mode: str = "rgb"
     highlight_roi: bool = True
+    error_gain: int = Field(default=5, ge=1, le=20)
 
 
 class BoxActionReq(BaseModel):
@@ -530,6 +572,31 @@ def clear_roi(req: SceneIdReq):
 
 class RefineRequest(TrialRequest):
     tolerance: float = Field(default=0.3, ge=0, le=3)
+    interactive: bool = False
+
+
+class SelectRequest(SceneIdReq):
+    trial_id: str
+    tolerance: float = Field(ge=0, le=3)
+
+
+@app.post("/api/refine/select")
+def select_candidate(req: SelectRequest):
+    with STUDIO.gpu_lock:
+        st = STUDIO.scenes.get(req.scene_id)
+        if st is None:
+            raise HTTPException(404, "场景不存在")
+        return reselect(st, req.trial_id, req.tolerance)
+
+
+@app.post("/api/formation")
+def formation(req: ProgressivePkReq):
+    with STUDIO.gpu_lock:
+        st = STUDIO.scenes.get(req.scene_id)
+        if st is None:
+            raise HTTPException(404, "场景不存在")
+        vm = _build_orbit_viewmat(st, req.yaw_deg, req.pitch_deg, req.zoom, req.pan_x, req.pan_y, req.view_idx)
+        return {"total": st.orig_model.num_gaussians, "frames": formation_frames(st, vm, _encode_jpg_b64)}
 
 
 @app.post("/api/refine")
@@ -693,6 +760,7 @@ def list_scenes():
                 "undo": len(st.history), "redo": len(st.future),
                 "base_gaussians": st.base_orig_model.num_gaussians,
                 "num_test_views": n_test,
+                "num_cameras": len(st.camera_views) or n_test,
                 "is_mobile": st.is_mobile,
                 "roi_count": int(st.roi_mask.sum()) if st.roi_mask is not None else 0,
                 "pins": st.pins,
@@ -707,7 +775,7 @@ def list_scenes():
         "latest_mobile_scene_id": STUDIO.latest_mobile_scene_id,
         "experiment_summary": STUDIO.experiment_summary,
         "sample_video_available": sample_vid_exists,
-        "studio_version": 3, "adaptive": True,
+        "studio_version": 3, "adaptive": True, "pair_error": True,
     }
 
 
@@ -719,10 +787,21 @@ def render_pair(req: RenderPairReq):
     with STUDIO.gpu_lock:
         t0 = time.perf_counter()
         vm = _build_orbit_viewmat(st, req.yaw_deg, req.pitch_deg, req.zoom, req.pan_x, req.pan_y, req.view_idx)
-        left_u8 = _render_variant_mode(
-            st, req.left_variant, vm, st.K, st.width, st.height, "rgb" if req.render_mode == "error_heatmap" else req.render_mode
-        )
-        right_u8 = _render_variant_mode(st, req.right_variant, vm, st.K, st.width, st.height, req.render_mode)
+        left = st.variants.get(req.left_variant)
+        right = st.variants.get(req.right_variant)
+        # Clients may omit the default compressed version on PLY-only scenes.
+        if right is None and req.right_variant == "ours_full":
+            right = st.variants["orig"]
+        if left is None or right is None:
+            raise HTTPException(status_code=409, detail="模型版本已更新，请刷新页面重新选择")
+        error = None
+        if req.render_mode == "error_heatmap":
+            left_u8, right_u8, error = _render_error_pair(st, left, right, vm, req.error_gain)
+        else:
+            left_u8 = _render_variant_mode(st, left["variant_id"], vm, st.K, st.width, st.height, req.render_mode)
+            right_u8 = left_u8 if left is right else _render_variant_mode(
+                st, right["variant_id"], vm, st.K, st.width, st.height, req.render_mode
+            )
         if req.highlight_roi and req.render_mode == "rgb" and st.roi_mask is not None and np.any(st.roi_mask):
             right_u8 = _render_roi_highlight(st, right_u8, vm)
         torch.cuda.synchronize()
@@ -730,11 +809,13 @@ def render_pair(req: RenderPairReq):
         vm_np = vm.detach().cpu().numpy()
         K_np = st.K.detach().cpu().numpy()
         proj_pins = project_3d_pins(st.pins, vm_np, K_np, st.width, st.height)
+    left_jpg = _encode_jpg_b64(left_u8)
     return {
-        "left_b64": _encode_jpg_b64(left_u8),
-        "right_b64": _encode_jpg_b64(right_u8),
+        "left_b64": left_jpg,
+        "right_b64": left_jpg if left_u8 is right_u8 else _encode_jpg_b64(right_u8),
+        "error": error,
         "render_ms": round(dt_ms, 2),
-        "fps_est": round(1000.0 / max(dt_ms / 2.0, 0.5), 1),
+        "fps_est": round(1000.0 * (1 if left is right else 2) / max(dt_ms, 0.5), 1),
         "projected_pins": proj_pins,
         "roi_count": int(st.roi_mask.sum()) if st.roi_mask is not None else 0,
         "orig_gaussians": st.orig_model.num_gaussians,

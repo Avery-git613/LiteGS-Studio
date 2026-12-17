@@ -5,12 +5,13 @@
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <link rel="icon" href="data:,">
 <title>LiteGS-Studio 3.1 · 三维编辑与压缩</title>
-<link rel="stylesheet" href="/static/studio.css">
+<link rel="stylesheet" href="/static/studio.css?v=classroom">
 </head>
-<body>
+<body class="classroom">
 <header>
   <div class="brand"><svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-width="3">
     <path d="M3 4v24h26M10 4v17h18M17 4v10h11M24 4v3h4"/></svg>LiteGS <b>Studio</b></div>
+  <span class="classOnly classBadge">课堂演示</span>
   <select aria-label="当前场景" id="sceneSel" onchange="onSceneChange()"></select>
   <nav class="tabs">
     <button class="tab-btn active" onclick="switchTab('viewer',this)">编辑</button>
@@ -19,7 +20,9 @@
     <button class="tab-btn" onclick="switchTab('ablation',this)">评测</button>
     <button class="tab-btn" onclick="switchTab('mobile',this)">交付</button>
   </nav>
-  <div class="utility"><span id="gpuBadge">连接中</span><button id="focusView" data-icon="expand" onclick="focusView()" title="专注演示 (F)">演示</button></div>
+  <div class="utility"><span id="gpuBadge">连接中</span>
+    <button id="workspaceMode" data-icon="sliders" onclick="toggleWorkspace()">完整工具</button>
+    <button id="focusView" data-icon="expand" onclick="focusView()" title="隐藏或显示侧栏 (F)">专注</button></div>
 </header>
 <div class="main">
   <aside>
@@ -29,23 +32,32 @@
         <h3>场景 <small id="sceneCount"></small><button class="plain" data-icon="plus" onclick="tabAt(1)">导入</button></h3>
         <div id="gallery"></div>
       </section>
-      <section>
+      <section id="versions" hidden>
         <h3>版本对照 <button class="plain" data-icon="swap" onclick="swapSides()" title="交换 A / B">交换</button></h3>
+        <div id="quickPairs" class="classOnly segments" hidden>
+          <button onclick="compareVersions('orig','orig')">看底稿</button>
+          <button onclick="compareVersions('orig','rate_a')">压缩前后</button>
+          <button onclick="compareVersions('rate_a','rate_c')">保护前后</button>
+        </div>
         <div class="side"><b>A</b><select aria-label="模型 A" id="leftVarSel" onchange="requestRender()"></select><span id="leftSize"></span></div>
         <div class="side right"><b>B</b><select aria-label="模型 B" id="rightVarSel" onchange="requestRender()"></select><span id="rightSize"></span></div>
         <div class="row sub readout"><span id="pointReadout"></span><span>底稿 / B　<strong id="statRightSize">—</strong></span></div>
         <div hidden><span id="savings"></span><span id="saveBar"></span></div>
       </section>
-      <section id="detail">
+      <section id="detail" hidden>
         <h3>细节 <small id="xy"></small><button class="plain" id="freeze" onclick="freezeDetail()" title="空格锁定光标位置">跟随</button></h3>
         <div class="loupes"><figure><canvas id="lensA" width="320" height="210"></canvas><b>A</b></figure><figure><canvas id="lensB" width="320" height="210"></canvas><b>B</b></figure></div>
         <div class="row sub"><span>空格固定位置</span><div id="lensZoom"><button>2×</button><button class="chosen">4×</button><button>8×</button></div></div>
       </section>
       <section id="lab">
         <h3>局部保护 <button id="lastTrial" class="plain" hidden onclick="showTrial()">上次结果</button></h3>
+        <p class="classOnly sub" id="demoPrompt"></p>
         <div class="segments"><button id="adaptiveMode" class="chosen" onclick="setExperiment(true)">限体积</button><button id="simpleMode" onclick="setExperiment(false)">等点数</button></div>
         <div id="fractions"><span id="rateName">基准保留率</span><button class="chosen" data-f="0.1">10%</button><button data-f="0.2">20%</button><button data-f="0.34">34%</button></div>
-        <label id="toleranceRow">框外允许下降 <select id="tolerance"><option value="0">0 dB</option><option selected value=".3">0.3 dB</option><option value=".6">0.6 dB</option><option value="1">1 dB</option></select></label>
+        <label id="toleranceRow">背景容差
+          <input id="tolerance" type="range" min="0" max="3" step=".01" value=".3" aria-label="背景容差" />
+          <output id="tolValue" for="tolerance">0.30 dB</output>
+        </label>
         <div class="pair"><button class="btn" id="selectTrial" onclick="startTrial()">框选对照</button>
           <button class="btn btn-sec" id="demoTrial" onclick="presetTrial()">推荐选区</button></div>
       </section>
@@ -73,18 +85,29 @@
         <button id="redoBtn" data-icon="undo" onclick="historyStep('redo')" title="重做几何编辑 Ctrl+Y">重做</button>
         <button class="tool-btn" data-icon="home" onclick="resetSceneEdits()" title="清空编辑、标注及选区">还原</button>
       </div>
-      <div class="viewbar">
+      <div>
+       <div class="viewbar">
         <div class="modes">
           <button class="mode-btn active" data-mode="rgb" onclick="setRenderMode('rgb',this)">原色</button>
           <button class="mode-btn" data-mode="ellipsoids" onclick="setRenderMode('ellipsoids',this)">椭球</button>
           <button class="mode-btn" data-mode="prune_map" onclick="setRenderMode('prune_map',this)">剪枝</button>
-          <button class="mode-btn" data-mode="error_heatmap" onclick="setRenderMode('error_heatmap',this)">误差</button>
+          <button class="mode-btn" data-mode="error_heatmap" title="左侧看 A 原色，右侧看 A 与 B 的像素差" onclick="setRenderMode('error_heatmap',this)">误差</button>
         </div>
         <input type="text" id="pinLabelInput" value="关键细节" maxlength="28" title="空间标签内容" hidden />
         <div class="spacer"></div>
-        <div class="segments" id="compareModes"><button onclick="setLayout('a')">A</button><button class="chosen" onclick="setLayout('split')">卷帘</button><button onclick="setLayout('pair')">并排</button><button onclick="setLayout('b')">B</button></div>
-        <button id="scan" data-icon="split" onclick="sweep()" title="S 自动卷帘">扫描</button>
-        <button data-icon="home" onclick="resetOrbit()">复位</button>
+        <button id="buildScene" data-icon="play" title="按当前视角逐步显示底稿中的高斯点">形成过程</button>
+        <div class="segments" id="compareModes" hidden><button onclick="setLayout('a')">A</button><button class="chosen" onclick="setLayout('split')">卷帘</button><button onclick="setLayout('pair')">并排</button><button onclick="setLayout('b')">B</button></div>
+        <button id="scan" data-icon="split" onclick="sweep()" title="S 自动卷帘" hidden>扫描</button>
+        <button data-icon="home" onclick="resetOrbit()" title="复位当前机位的旋转、缩放和平移 (0)">复位</button>
+       </div>
+       <div id="errorBar" hidden>
+         <span id="errorText" role="status"></span>
+         <button class="plain" id="makePair" hidden></button>
+         <span class="scaleKey">接近<i></i>差异大</span>
+         <label>显示增益<select id="errorGain" onchange="requestRender()">
+           <option value="1">×1</option><option value="5" selected>×5</option><option value="20">×20</option>
+         </select></label>
+       </div>
       </div>
       <div class="viewport-wrap" id="vpWrap">
         <div class="curtain-box" id="curtainBox">
@@ -100,7 +123,7 @@
       </div>
       <div class="shotTray">
         <div class="transport">
-          <span id="resolution"></span><span id="statOrigN"></span><span>点</span>
+          <span id="resolution"></span><span>底稿</span><span id="statOrigN"></span><span>点</span>
           <div class="angles">机位 <b id="viewIdxLabel">0</b><input type="range" aria-label="切换机位" id="viewIdxSlider" min="0" max="10" value="0" oninput="onPresetViewChange()"/></div>
           <div class="spacer"></div>
           <button data-icon="plus" onclick="saveKeyframe()">存机位</button>
@@ -194,7 +217,7 @@
             <label class="chk-row"><input type="checkbox" id="chkRaht" checked /> RAHT 分层变换</label>
             <label class="chk-row"><input type="checkbox" id="chkEuler" checked /> 旋转降维</label>
             <label class="chk-row"><input type="checkbox" id="chkShn" checked /> 高阶球谐矢量量化</label>
-            <label>微调步数</label>
+            <label for="ftStepsSel">微调步数</label>
             <select id="ftStepsSel">
               <option value="0">0 步 · 仅编码</option>
               <option value="150" selected>150 步 · 量化补偿（需要训练视图）</option>
@@ -227,7 +250,7 @@
               <button class="btn btn-inline" id="btnRunPk" onclick="runProgressivePk()">模拟传输</button>
             </span>
           </h3>
-          <p style="font-size:13px;color:var(--muted);margin-bottom:12px">使用当前场景最近生成的渐进流，默认使用基准流。切换 A / B 模型不会重新封包。</p>
+          <p style="font-size:13px;color:var(--muted);margin-bottom:12px">使用当前场景的渐进流。缺少文件时将先编码，可能需要等待。切换 A / B 不会重新封包。</p>
           <div style="display:grid;grid-template-columns:1fr 1fr 0.9fr;gap:12px;">
             <div>
               <div class="pk-stage">
@@ -275,7 +298,7 @@
       <div class="grid2">
         <div class="card">
           <h3>手机采集 · 同一局域网扫码</h3>
-          <p id="localOnly" hidden>当前服务仅本机可用。通过「启动交互展台.bat」启动局域网服务后，可用手机扫码上传。<br><a href="/mobile" target="_blank">在本机查看手机端</a></p>
+          <p id="localOnly" hidden>当前服务仅本机可用。需要扫码上传时，在项目目录运行「.\启动交互展台.bat lan」。<br><a href="/mobile" target="_blank">在本机查看手机端</a></p>
           <label for="ipSel">选择本机局域网 / 手机热点 IPv4 地址</label>
           <select id="ipSel" onchange="refreshQr()"></select>
           <div class="qr-box">
@@ -347,7 +370,7 @@ function setTool(t, btn) {
   $("pinLabelInput").hidden = t !== "pin";
   $("selectTrial").textContent = t==="trial" ? "请在画面中拉框…" : "框选对照";
   const hints = {
-    orbit: "拖动旋转 · 右键平移 · 滚轮缩放 · 拖动分隔线对比",
+    orbit: "拖动旋转 · 右键平移 · 滚轮缩放 · ← → 切机位 · 0 复位",
     crop_subject: "框住要保留的主体，松手裁剪。Esc 取消",
     erase_box: "框住要擦除的杂物，松手删除。Esc 取消",
     lock_roi: "框选重点细节，可多次叠加。随后进入定容压缩",
@@ -361,8 +384,10 @@ async function init() {
   const res = await api("/api/scenes");
   const data = await res.json();
   if(!data.adaptive) throw Error("当前为旧服务，请使用新版启动脚本");
-  if(!data.scenes.length){switchTab("creator",document.querySelectorAll(".tab-btn")[1]);toast("请导入场景");}
-  $("runSample").disabled=!data.sample_video_available;
+  if(!data.scenes.length){if(inClass())toggleWorkspace();tabAt(1);toast("请导入场景");}
+  document.querySelector('[data-mode=error_heatmap]').hidden=!data.pair_error;
+  $("runSample").hidden=$("runSample").disabled=!data.sample_video_available;
+  if(!data.sample_video_available)$("createStatus").textContent="等待导入视频、照片或 PLY。";
   SCENES = data.scenes;
   EXP_SUMMARY = data.experiment_summary || {};
   lastKnownMobileId = data.latest_mobile_scene_id;
@@ -371,6 +396,7 @@ async function init() {
 }
 
 function populateScenes(preserveSceneId) {
+  document.body.classList.toggle("extraScenes",SCENES.some(s=>!presets[s.scene_id]));
   const sel = document.getElementById("sceneSel");
   const prev = preserveSceneId || sel.value;
   sel.innerHTML = "";
@@ -403,10 +429,12 @@ function onSceneChange() {
   lSel.value = sc.undo?"before":"orig";
   if (sc.variants.some(v => v.variant_id === "live_custom")) rSel.value = "live_custom";
   else if (sc.variants.some(v => v.variant_id === "ours_full")) rSel.value = "ours_full";
+  else if (sc.variants.some(v => v.variant_id === "rate_c")) {lSel.value="rate_a";rSel.value="rate_c";}
+  else if (sc.variants.some(v => v.variant_id === "trial_b")) {lSel.value="trial_a";rSel.value="trial_b";}
   else rSel.value = "orig";
 
   const vSlider = document.getElementById("viewIdxSlider");
-  vSlider.max = Math.max(0, sc.num_test_views - 1);
+  vSlider.max = Math.max(0, (sc.num_cameras ?? sc.num_test_views) - 1);
   vSlider.value = 0; viewIdx = 0;
   document.getElementById("viewIdxLabel").textContent = "0";
   document.getElementById("gpuBadge").textContent = `${sc.width}×${sc.height} · ${sc.orig_gaussians.toLocaleString()} 高斯`;
@@ -441,6 +469,8 @@ function resetOrbit() {
 }
 
 function setRenderMode(m, btn) {
+  if(btn.hidden)return;
+  if(m==="error_heatmap" && layout==="a")setLayout("split");
   curMode = m;
   document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
   btn.classList.add("active");
@@ -477,10 +507,7 @@ async function requestRender() {
 
   const lv = document.getElementById("leftVarSel").value;
   const rv = document.getElementById("rightVarSel").value;
-  const lvObj = sc.variants.find(v => v.variant_id === lv);
-  const rvObj = sc.variants.find(v => v.variant_id === rv);
-  showStats(sc,lvObj,rvObj);
-  syncView(sc,rvObj);
+  const mode=curMode, gain=+$("errorGain").value;
   try {
     const res = await api("/api/render", {
       method: "POST",
@@ -488,14 +515,19 @@ async function requestRender() {
       body: JSON.stringify({
         scene_id: sc.scene_id, left_variant: lv, right_variant: rv,
         yaw_deg: yaw, pitch_deg: pitch, zoom: zoom, pan_x: panX, pan_y: panY,
-        view_idx: viewIdx, render_mode: curMode, highlight_roi:highlight
+        view_idx: viewIdx, render_mode: mode, highlight_roi:highlight, error_gain:gain
       })
     });
     const d = await res.json();
-    if(sc.scene_id!==activeId)return;
+    if(sc.scene_id!==activeId || mode!==curMode || lv!==$("leftVarSel").value ||
+       rv!==$("rightVarSel").value || gain!==+$("errorGain").value)return;
+    const a=sc.variants.find(v=>v.variant_id===lv), b=sc.variants.find(v=>v.variant_id===rv);
+    showStats(sc,a,b);
+    syncView(sc,b);
+    updateComparison(sc,lv,rv,d);
     document.getElementById("imgLeft").src = "data:image/jpeg;base64," + d.left_b64;
-    document.getElementById("imgRight").src = "data:image/jpeg;base64," + d.right_b64;
-    document.getElementById("statFps").textContent = `双图渲染 ${d.render_ms} ms`;
+    document.getElementById("imgRight").src = "data:image/jpeg;base64," + (d.error && !d.error.visible ? d.left_b64 : d.right_b64);
+    document.getElementById("statFps").textContent = `渲染 ${d.render_ms} ms`;
     renderPinsOverlay(d.projected_pins || []);
     updateRoiBanner(d.roi_count || 0, d.orig_gaussians || sc.orig_gaussians);
     updateCurtainLayout();
@@ -761,7 +793,7 @@ async function exportShowcaseVideo() {
     document.getElementById("gifDrawer").style.display = "flex";
     document.getElementById("gifPreviewImg").src = d.gif_url + "?t=" + Date.now();
     document.getElementById("videoLinksBox").innerHTML = `
-      <b>360° 动态卷帘对比短片渲染成功！</b>（${d.num_frames} 帧，耗时 ${d.render_time_s}s）<br/>
+      <b>动态卷帘对比短片渲染成功！</b>（${d.num_frames} 帧，耗时 ${d.render_time_s}s）<br/>
       <a href="${d.mp4_url}" target="_blank" style="color:#6fe4c0;font-weight:700;">▶ 下载高清 MP4 视频 (${d.mp4_kb} KB)</a>
       &nbsp;&nbsp;|&nbsp;&nbsp;
       <a href="${d.gif_url}" target="_blank" style="color:#4ade80;font-weight:700;">▶ 下载循环 GIF 动图 (${d.gif_kb} KB，可直接拖入 PPT)</a>`;
@@ -1031,14 +1063,14 @@ function drawRdSvg() {
   const box = document.getElementById("rdSvgBox");
   const sid=sc?.scene_id;
   const scData = EXP_SUMMARY.scenes && EXP_SUMMARY.scenes[sid];
-  if (!scData || !scData.rd_points) {
-    box.innerHTML = "<div style='color:#94a3b8;font-size:12px;'>暂无率失真曲线数据。</div>";
-    return;
-  }
+  box.closest(".card").hidden=true;
+  if (!scData?.rd_points) return;
   const W = 520, H = 285, pad = 48;
   const methods = [["baseline", "朴素基线", "#94a3b8"], ["vanilla_mesongs", "MesonGS 复现", "#f59e0b"], ["ours_no_ilp", "仅边缘保护", "#6fe4c0"], ["ours_full", "边缘 + 定容", "#f43f5e"]];
   let allPts = [];
   methods.forEach(([k]) => { (scData.rd_points[k] || []).forEach(p => allPts.push(p)); });
+  if (!allPts.length) return;
+  box.closest(".card").hidden=false;
   const minX = 0, maxX = Math.max(...allPts.map(p => p.disk_mb)) * 1.08;
   const minY = Math.floor(Math.min(...allPts.map(p => p.mean_psnr_db)) - 1);
   const maxY = Math.ceil(Math.max(...allPts.map(p => p.mean_psnr_db)) + 1);
@@ -1089,14 +1121,13 @@ async function refreshQr() {
 
 async function pollMobileUpdates() {
   try {
-    if($("trial").open||dragState)return;
-    const res = await api("/api/network_info");
+    if(document.hidden||$("trial").open||$("formation").open||dragState)return;
+    // The scene list already has the latest ID. Polling it avoids rebuilding a QR code.
+    const res = await api("/api/scenes");
     const d = await res.json();
     if (d.latest_mobile_scene_id && d.latest_mobile_scene_id !== lastKnownMobileId) {
       lastKnownMobileId = d.latest_mobile_scene_id;
-      const sRes = await api("/api/scenes");
-      const sData = await sRes.json();
-      SCENES = sData.scenes;
+      SCENES = d.scenes;
       populateScenes(lastKnownMobileId);
       const notice = document.getElementById("mobileNotice");
       notice.style.display = "block";
@@ -1123,14 +1154,31 @@ async function exportOfflineHtml() {
 }
 
 </script>
+<dialog id="formation" aria-labelledby="formationTitle">
+  <div class="row"><h2 id="formationTitle">从高斯点到完整场景</h2><div class="spacer"></div>
+    <button data-icon="close" aria-label="关闭回放" onclick="$('formation').close()"></button>
+  </div>
+  <div class="buildFrame">
+    <img id="buildImage" hidden alt="当前底稿的逐层渲染" />
+    <p id="buildWait" role="status">正在按当前机位渲染…</p>
+    <div id="buildHud" hidden><b id="buildStage"></b><span id="buildCount"></span></div>
+  </div>
+  <div class="row" id="buildControls" hidden>
+    <button id="buildPlay">暂停</button>
+    <input id="buildSeek" type="range" min="0" value="0" aria-label="回放进度" />
+    <output id="buildPct" for="buildSeek"></output>
+  </div>
+  <p>分层回放 · 从已训练的底稿中逐步加入高斯点并展开到原始尺寸。没有使用训练录像。</p>
+</dialog>
 <dialog id="trial">
-  <div class="row"><small>LiteGS Studio　 /　 ROI LAB</small><button onclick="$('trial').close()" data-icon="close" aria-label="关闭"></button></div>
+  <div class="row"><small>LiteGS Studio　 /　 局部保护实验</small><button onclick="$('trial').close()" data-icon="close" aria-label="关闭"></button></div>
   <div id="trialResult"></div>
   <div class="actions"><button class="btn btn-sec" onclick="downloadTrial()">保存实验记录</button><button class="btn btn-sec" onclick="useTrialRegion()">整框加入定容压缩</button><button class="btn" onclick="applyPair()">在三维视口对比 A / B</button></div>
 </dialog>
 <div id="toast" role="status" hidden></div>
-<script src="/static/studio.js"></script>
-<script src="/static/workspace.js"></script>
+<script src="/static/studio.js?v=classroom"></script>
+<script src="/static/workspace.js?v=classroom"></script>
+<script src="/static/showcase.js?v=classroom"></script>
 <script>
 if(typeof syncView==="function")init();
 else document.body.textContent="当前端口仍是旧服务，或界面资源未载入。请双击新版「启动交互展台.bat」，使用自动打开的新端口。";

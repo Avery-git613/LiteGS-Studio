@@ -47,7 +47,73 @@ async function api(url,opts){
 window.addEventListener('unhandledrejection',e=>toast(e.reason?.message||'连接失败，请检查服务'));
 function focusView(){
  const active=document.body.classList.toggle('focus');
- $('focusView').lastChild.textContent=active?'退出':'演示';
+  $('focusView').lastChild.textContent=active?'退出专注':'专注';
+}
+const inClass=()=>document.body.classList.contains('classroom');
+function toggleWorkspace(){
+ const simple=document.body.classList.toggle('classroom');
+ $('workspaceMode').lastChild.textContent=simple?'完整工具':'课堂演示';
+ if(document.body.classList.contains('focus'))focusView();
+ if(simple){
+   tabAt(0);
+   setTool('orbit',$('tool-orbit'));
+   if(layout==='a'||layout==='b')setLayout('split');
+   if(!['rgb','error_heatmap'].includes(curMode))setRenderMode('rgb',document.querySelector('[data-mode=rgb]'));
+ }
+ if(activeId)requestRender();
+}
+function compareVersions(a,b){
+ $('leftVarSel').value=a;
+ $('rightVarSel').value=b;
+ curtainRatio=.5;
+ setLayout('split');
+ if(a===b)setRenderMode('rgb',document.querySelector('[data-mode=rgb]'));
+ else requestRender();
+}
+function updateComparison(sc,lv,rv,d){
+ const err=d.error, zero=err && !err.visible;
+ const single=!!zero || (lv===rv && !(curMode==='rgb' && highlight && d.roi_count));
+ if(single){
+   stopSweep();
+   if(layout!=='split')setLayout('split');
+ }
+ $('curtainBox').classList.toggle('singleModel',single);
+ $('scan').disabled=$('scan').hidden=$('compareModes').hidden=single;
+ $('versions').hidden=sc.variants.length<2;
+ $('detail').hidden=single && inClass();
+ $('detail').querySelector('figure+figure b').textContent=err?.visible?'差异':'B';
+ const quick=$('quickPairs');
+ quick.hidden=!sc.variants.some(v=>v.variant_id==='rate_c');
+ quick.children[0].classList.toggle('chosen',lv==='orig' && rv==='orig');
+ quick.children[1].classList.toggle('chosen',lv==='orig' && rv==='rate_a');
+ quick.children[2].classList.toggle('chosen',lv==='rate_a' && rv==='rate_c');
+ document.querySelector('[data-mode=prune_map]').hidden=!sc.variants.some(v=>v.encoded);
+ const bar=$('errorBar'), action=$('makePair');
+ bar.hidden=!err;
+ if(!err)return;
+ bar.classList.toggle('empty',zero);
+ bar.classList.toggle('tiny',zero && err.mae_255>0);
+ action.hidden=true;
+ if(!zero){
+   const mean=err.mae_255<.01?'< 0.01':err.mae_255.toFixed(2);
+   $('errorText').textContent='A 与 B 的平均像素差　'+mean+' / 255';
+   return;
+ }
+ const msg=lv===rv?'A、B 是同一个版本，差值为 0。':err.mae_255===0?
+   '这个机位下两版完全相同。':'差异低于当前显示精度。';
+ $('errorText').textContent=sc.variants.length===1?'只有底稿，差值为 0。先生成压缩版再看差异。':msg+' 已显示原图。';
+ const other=sc.variants.find(v=>v.variant_id==='rate_a')||sc.variants.find(v=>v.variant_id!=='orig');
+ if(other && !(lv==='orig'&&rv===other.variant_id)){
+   action.textContent='与底稿对比';
+   action.onclick=()=>compareVersions('orig',other.variant_id);
+ }else if(!$('demoTrial').hidden){
+   action.textContent='运行'+presets[activeId][3]+'示例';
+   action.onclick=presetTrial;
+ }else{
+   action.textContent='框选对照';
+   action.onclick=startTrial;
+ }
+ action.hidden=false;
 }
 function swapSides(){
  const a=$('leftVarSel'), b=$('rightVarSel');
@@ -57,6 +123,7 @@ function stopSweep(){
  cancelAnimationFrame(sweepFrame); sweepFrame=0; $('scan').classList.remove('active');
 }
 function sweep(){
+ if($('scan').disabled)return;
  if(layout!=='split')setLayout('split');
  if(sweepFrame) {stopSweep();return;}
  const start=performance.now(), from=curtainRatio;
@@ -74,7 +141,15 @@ function setupScene(sc){
  const p=presets[sc.scene_id];
  prepareScene(sc);
  if(activeId!==sc.scene_id){
-   activeId=sc.scene_id; stopSweep();curtainRatio=.5; trialData=null; $('lastTrial').hidden=true;
+   const previous=SCENES.find(s=>s.scene_id===activeId);
+   if(previous)previous.lastTrial=trialData;
+   activeId=sc.scene_id; stopSweep();curtainRatio=.5;
+   trialData=sc.lastTrial??null;
+   $('lastTrial').hidden=!trialData;
+   if(trialData?.choices){
+     $('tolerance').value=trialData.params.tolerance;
+     $('tolValue').value=trialData.params.tolerance.toFixed(2)+' dB';
+   }
    $('compResultBox').replaceChildren(); $('channelBars').replaceChildren(); $('ilpPlanBox').textContent='运行压缩后查看位宽和通道用量。';
    $('exportResultBox').replaceChildren(); $('gifDrawer').style.display='none';
    $('ablationResult').replaceChildren(); $('ablationImg').style.display='none';
@@ -94,12 +169,13 @@ function setupScene(sc){
    b.onclick=()=>{$('sceneSel').value=id; onSceneChange()}; $('gallery').append(b);
  }
  $('demoTrial').hidden=!p || sc.base_gaussians!==sc.orig_gaussians;
- $('demoTrial').textContent='示例 · '+(p?.[3]||'');
+ $('demoTrial').textContent=(p?.[3]||'推荐')+'示例';
+ $('demoPrompt').textContent='基准只留 10% 的点。文件不变大，能让'+($('demoTrial').hidden?'选区':p[3])+'更清晰吗？';
  budgetGuide();
  $('resolution').textContent=sc.width+' × '+sc.height;
  $('gpuBadge').textContent='GPU';
  $('viewIdxSlider').value=p?.[1]||0;
- $('viewIdxSlider').disabled=sc.num_test_views<2;
+ $('viewIdxSlider').disabled=(sc.num_cameras??sc.num_test_views)<2;
  $('curtainBox').style.setProperty('--ratio',sc.width/sc.height);
  setTool('orbit',$('tool-orbit'));
  curMode='rgb'; document.querySelectorAll('.mode-btn').forEach(b=>b.classList.toggle('active',b.dataset.mode==='rgb'));
@@ -107,15 +183,16 @@ function setupScene(sc){
 }
 function showStats(sc,a,b){
  if(!a||!b) return;
- $('lblLeft').textContent='A　'+names[a.variant_id];
- $('lblRight').textContent='B　'+(curMode==='error_heatmap'?'误差 ×5':names[b.variant_id]);
- $('leftSize').textContent=(sc.undo&&a.variant_id==='orig'?'≈':'')+a.disk_mb.toFixed(2)+' MB';
- $('rightSize').textContent=(sc.undo&&b.variant_id==='orig'?'≈':'')+b.disk_mb.toFixed(2)+' MB';
+ $('lblLeft').textContent=(sc.variants.length>1?'A　':'')+(names[a.variant_id]||a.label);
+ $('lblRight').textContent=curMode==='error_heatmap'?'| A − B |　×'+$('errorGain').value:'B　'+(names[b.variant_id]||b.label);
+ const formatSize=v=>(sc.undo&&v.variant_id==='orig'?'≈':'')+v.disk_mb.toFixed(v.disk_mb<1?3:2)+' MB';
+ $('leftSize').textContent=formatSize(a);
+ $('rightSize').textContent=formatSize(b);
  $('statRightSize').textContent=b.ratio.toFixed(1)+'×';
  const saved=100*(1-b.disk_mb/sc.orig_mb);
  $('savings').textContent=saved.toFixed(1)+'%';
  $('saveBar').style.width=Math.max(0,saved)+'%';
- $('legend').textContent=({prune_map:'绿 · 保留　红 · 剪除　金 · ROI　预置模型按重要性估算',ellipsoids:'按旋转分量着色',error_heatmap:'B 相对原稿的绝对误差 ×5　暗 → 亮'})[curMode]||'';
+ $('legend').textContent=({prune_map:'绿 · 保留　红 · 剪除　金 · ROI　预置模型按重要性估算',ellipsoids:'按旋转分量着色'})[curMode]||'';
 }
 function toggleRoi(){
  highlight=!highlight; $('toggleRoi').textContent=highlight?'隐藏':'显示'; requestRender();
@@ -142,12 +219,18 @@ async function useTrialRegion(){
  }
 }
 function startTrial(){
+ if(curTool==='trial')return setTool('orbit',$('tool-orbit'));
  switchTab('viewer',document.querySelector('.tab-btn'));
+ if(curMode!=='rgb')setRenderMode('rgb',document.querySelector('[data-mode=rgb]'));
  setTool('trial',$('selectTrial'));
 }
 function presetTrial(){
  const [,i,box]=presets[activeId];
  switchTab('viewer',document.querySelector('.tab-btn'));
+ const p=trialData?.params;
+ if(inClass() && trialData?.choices && p.fraction===.1 && p.view_idx===i &&
+    !p.yaw_deg && !p.pitch_deg && p.zoom===1 && !p.pan_x && !p.pan_y &&
+    box.every((v,j)=>v===p.box_norm[j]))return showTrial();
  $('viewIdxSlider').value=i; onPresetViewChange(); runTrial(box);
 }
 document.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{
@@ -162,8 +245,9 @@ function restorePose(p){
 }
 async function runTrial(box){
  setTool('orbit',$('tool-orbit'));
- const params={...pose(),box_norm:box,fraction:+document.querySelector('#fractions .chosen').dataset.f};
- if(adaptive)return runAdaptive(params);
+ stopSweep();
+ const params={...pose(),box_norm:box,fraction:inClass() ? .1 : +document.querySelector('#fractions .chosen').dataset.f};
+ if(inClass()||adaptive)return runAdaptive(params);
  const dialog=$('trial');
  dialog.classList.add('loading'); dialog.showModal();
  $('trialResult').innerHTML='<h2>正在编码两组模型…</h2><p>反投影选区 → 固定保留率 → 独立编码与解码 → 逐像素计算误差</p><progress></progress>';
@@ -190,12 +274,24 @@ function showTrial(){
    <h2>框内画质变化 <em>${sign(delta)} dB</em></h2>
    <p>${d.scene_id}　机位 ${d.params.view_idx}　两组各保留 ${a.kept.toLocaleString()} 个高斯（${Math.round(d.params.fraction*100)}%）</p>
    <div class="crops">${[d.ref_crop,a.crop,b.crop].map((img,i)=>'<figure><img src="data:image/png;base64,'+img+'"><figcaption>'+['未压缩参考','A　无选区','B　选区优先'][i]+'</figcaption></figure>').join('')}</div>
-   <button id="heatSwitch" class="plain">查看误差热图 ×5</button>
+   <div class="row"><button id="simpleMap" class="plain">高斯资源重分配</button>
+   <button id="heatSwitch" class="plain">查看误差热图 ×5</button></div>
+   <div id="simpleAllocation" hidden></div>
    <table><thead><tr><th>指标</th><th>A</th><th>B</th><th>B − A</th></tr></thead><tbody>
    ${cell('inside_db','框内 PSNR',' dB')}${cell('outside_db','框外 PSNR',' dB')}${cell('full_db','整图 PSNR',' dB')}
    <tr><td>选中点保留</td><td>${a.selected_kept} / ${d.selected}</td><td>${b.selected_kept} / ${d.selected}</td><td>${b.selected_kept-a.selected_kept}</td></tr>
    <tr><td>文件体积</td><td>${(a.bytes/1024).toFixed(1)} KiB</td><td>${(b.bytes/1024).toFixed(1)} KiB</td><td>${sign(100*(b.bytes/a.bytes-1))}%</td></tr></tbody></table>
    <p>参考为同机位未压缩渲染，PSNR 越高越接近参考。仅 B 对本次选区优先剪枝和分配精度。两组点数相同，字节数可不同。实验独立于已锁定的 ROI。</p>`;
+ $('simpleMap').hidden=!d.allocation;
+ $('simpleMap').onclick=()=>{
+   const panel=$('simpleAllocation');
+   panel.hidden=!panel.hidden;
+   $('heatSwitch').hidden=!panel.hidden;
+   $('trialResult').querySelector('table').hidden=!panel.hidden;
+   $('trialResult').querySelector('.crops').hidden=!panel.hidden;
+   $('simpleMap').textContent=panel.hidden?'高斯资源重分配':'返回对照表';
+   if(!panel.hidden)paintAllocation(panel,d.allocation,d.params.box_norm,a,b);
+ };
  let heat=false;
  $('heatSwitch').onclick=()=>{
    heat=!heat;
@@ -222,11 +318,14 @@ function applyPair(){
 $('trial').addEventListener('cancel',e=>{if($('trial').classList.contains('loading'))e.preventDefault()});
 window.addEventListener('pointercancel',()=>{dragState=null;boxStart=null;selRect.style.display='none'});
 window.addEventListener('keydown',e=>{
- if(e.ctrlKey||e.metaKey||e.altKey||e.target.matches('input,select,textarea')||$('trial').open)return;
+ if(e.ctrlKey||e.metaKey||e.altKey||e.target.matches('input,select,textarea')||$('trial').open||$('formation').open)return;
  if(e.key==='Escape'){dragState=null;boxStart=null;selRect.style.display='none';stopSweep();setTool('orbit',$('tool-orbit'));if(document.body.classList.contains('focus'))focusView();}
  if(!$('pane-viewer').classList.contains('active'))return;
  if(e.key.toLowerCase()==='f')focusView();
  if(e.key==='0')resetOrbit();
  if(e.key.toLowerCase()==='s')sweep();
- if(['1','2','3','4'].includes(e.key))document.querySelectorAll('.mode-btn')[+e.key-1].click();
+ if(['1','2','3','4'].includes(e.key)){
+   const b=document.querySelectorAll('.mode-btn')[+e.key-1];
+   if(b.offsetWidth)b.click();
+ }
 });

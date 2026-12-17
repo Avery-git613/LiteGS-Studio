@@ -2,6 +2,7 @@
 from dataclasses import asdict, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 import cv2
 from fastapi import HTTPException
@@ -14,6 +15,7 @@ from litegs.codec.importance import compute_importance_scores
 from litegs.scene_editor import select_3d_gaussians_from_2d_box
 from litegs.trainer import render_tensors
 from litegs.web.roi_trial import _png, region_metrics
+from litegs.web.showcase import allocation
 
 
 @torch.enable_grad()
@@ -37,6 +39,17 @@ def choose(rows, limit, tolerance):
         loss = 0.0 if anchor["outside_db"] is None else anchor["outside_db"] - row["outside_db"]
         row["eligible"] = row["bytes"] <= limit and loss <= tolerance + 1e-8
     return max((r for r in rows if r["eligible"]), key=lambda r: (r["inside_db"], -r["bytes"]))
+
+
+def reselect(st, trial_id, tolerance):
+    """Reuse only this scene's last interactive trial. Keep the exported B in sync."""
+    cache = st.refinement
+    if cache is None or cache["id"] != trial_id:
+        raise HTTPException(409, "底稿或选区已更换，请重新框选对照")
+    rows = cache["rows"]
+    best = choose(rows, rows[0]["bytes"], tolerance)
+    st.variants["rate_c"] = dict(cache["models"][best["key"]], variant_id="rate_c", label="自适应保护")
+    return dict(selected=best["key"], eligible=[r["key"] for r in rows if r["eligible"]])
 
 
 @torch.no_grad()
@@ -145,6 +158,16 @@ def refine(st, vm, req, *, use_residual=True, shared_controls=None):
         row["test_db"] = round(float(np.mean(scores)), 4) if scores else None
     for key, vid, label in display:
         st.variants[vid] = dict(models[key], variant_id=vid, label=label)
-    return dict(choices=rows, selected=best["key"], limit=limit, roi_count=int(mask.sum()), missing_visible=len(ids), ref_crop=crop(source),
+    st.refinement = None
+    trial_id = None
+    if getattr(req, "interactive", False):
+        trial_id = uuid4().hex
+        stats = []
+        for row in rows:
+            row["allocation"] = allocation(st, vm, source, mask, models["edge"]["keep_mask"],
+                                           models[row["key"]]["keep_mask"])
+            stats.append({k: row[k] for k in ("key", "inside_db", "outside_db", "bytes")})
+        st.refinement = dict(id=trial_id, rows=stats, models=models)
+    return dict(trial_id=trial_id, choices=rows, selected=best["key"], limit=limit, roi_count=int(mask.sum()), missing_visible=len(ids), ref_crop=crop(source),
                 box_px=[x,y,u,v], test_views=[i for i,_ in tests], params=req.model_dump(),
                 source_count=n, config=asdict(cfg))

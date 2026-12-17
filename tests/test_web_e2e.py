@@ -83,6 +83,57 @@ def _decode_b64_img(b64_str: str) -> np.ndarray:
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
 
+def verify_showcase(base: str) -> None:
+    """Check interactive PLY demos without training or writing figures."""
+    scenes = {s["scene_id"]: s for s in _req_json(f"{base}/api/scenes")["scenes"]}
+    for sid, idx in [("bonsai_hd", 8), ("dozer_hd", 1), ("poster_hd", 9)]:
+        scene = scenes[sid]
+        assert scene["num_cameras"] > idx
+        view = {"scene_id": sid, "view_idx": idx}
+        render = _req_json(f"{base}/api/render", view)["left_b64"]
+        assert render != _req_json(f"{base}/api/render", dict(view, view_idx=idx-1))["left_b64"]
+        movie = _req_json(f"{base}/api/formation", view)
+        frames = movie["frames"]
+        assert len(frames) > 2 and frames[-1]["image"] == render
+        assert all(a["count"] < b["count"] for a, b in zip(frames, frames[1:]))
+        assert frames[-1]["count"] == scene["orig_gaussians"] == movie["total"]
+        print(f"[PASS] {sid} formation, {len(frames)} frames")
+
+    data = _req_json(f"{base}/api/refine", dict(scene_id="poster_hd", view_idx=9,
+                     box_norm=[.25, .53, .62, .62], fraction=.1, tolerance=.3, interactive=True))
+    anchor = data["choices"][0]
+    for row in data["choices"]:
+        m = row["allocation"]
+        assert m["image"] and row["kept"] - anchor["kept"] == m["added"] - m["removed"]
+        assert row["selected_kept"] - anchor["selected_kept"] == m["added_roi"] - m["removed_roi"]
+    for tol in (0, 1, .3):
+        choice = _req_json(f"{base}/api/refine/select", dict(scene_id="poster_hd",
+                           trial_id=data["trial_id"], tolerance=tol))
+        valid = [r for r in data["choices"] if r["bytes"] <= anchor["bytes"]
+                 and anchor["outside_db"] - r["outside_db"] <= tol + 1e-8]
+        best = max(valid, key=lambda r: (r["inside_db"], -r["bytes"]))
+        assert choice["selected"] == best["key"]
+        with _DIRECT_OPENER.open(f"{base}/api/model/poster_hd/rate_c/mesongs") as f:
+            assert len(f.read()) == best["bytes"]
+        print(f"[PASS] tolerance {tol} dB, {best['key']}, {best['bytes']} bytes")
+
+    def heat(left, right, gain=5):
+        return _req_json(f"{base}/api/render", dict(scene_id="poster_hd", view_idx=9,
+                         left_variant=left, right_variant=right, render_mode="error_heatmap",
+                         error_gain=gain))
+
+    for variant in ("orig", "rate_a"):
+        identical = heat(variant, variant)["error"]
+        assert not identical["visible"] and identical["mae_255"] == 0
+    ab, ba = heat("orig", "rate_a"), heat("rate_a", "orig")
+    assert ab["error"]["visible"] and ab["error"]["mae_255"] > 0
+    assert ab["right_b64"] == ba["right_b64"] and ab["left_b64"] != ba["left_b64"]
+    amplified = heat("rate_a", "orig", 20)
+    assert amplified["right_b64"] != ba["right_b64"]
+    assert np.isclose(amplified["error"]["mae_255"], ba["error"]["mae_255"])
+    print("[PASS] A/B heatmap symmetry, zero difference and independent display gain")
+
+
 def main() -> None:
     port = _find_free_port()
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
@@ -102,6 +153,9 @@ def main() -> None:
         raise RuntimeError("FastAPI test server failed to start in time")
 
     try:
+        if "--showcase-only" in sys.argv:
+            verify_showcase(base)
+            return
         # 1. Desktop & Mobile HTML pages
         desktop_html = _req_text(f"{base}/")
         mobile_html = _req_text(f"{base}/mobile")
@@ -156,10 +210,13 @@ def main() -> None:
         best = next(row for row in refined["choices"] if row["key"] == refined["selected"])
         assert best["eligible"] and best["inside_db"] >= anchor["inside_db"]
         assert best["outside_db"] >= anchor["outside_db"] - .30001
-        assert 9 not in refined["test_views"] and best["test_db"] is not None
+        n_test = next(s["num_test_views"] for s in scenes["scenes"] if s["scene_id"] == "poster_hd")
+        assert 9 not in refined["test_views"]
+        assert (best["test_db"] is not None) == bool(refined["test_views"])
         with _DIRECT_OPENER.open(f"{base}/api/model/poster_hd/rate_c/mesongs") as f:
             assert len(f.read()) == best["bytes"] <= anchor["bytes"]
-        assert len(_req_json(f"{base}/api/frames/poster_hd")) == 1 + len(refined["test_views"])
+        assert len(_req_json(f"{base}/api/frames/poster_hd")) == n_test
+        assert len(refined["test_views"]) == max(0, n_test - 1)
         print("[PASS] constrained selection, camera split, downloaded bytes")
         # 4. Interactive 3D Editor: SOR cleaner, ROI lock, Crop Subject on bonsai_hd, 3D Pin, Keyframes & Video export
         pin_res = _req_json(

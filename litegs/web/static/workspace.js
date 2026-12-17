@@ -43,7 +43,9 @@ async function historyStep(dir){
 function prepareScene(sc){
  names.orig=sc.undo?'编辑后':'底稿';
  $('undoBtn').disabled=!sc.undo; $('redoBtn').disabled=!sc.redo;
- $('ftStepsSel').disabled=!sc.num_test_views;
+ $('ftStepsSel').hidden=$('ftStepsSel').disabled=!sc.num_test_views;
+ document.querySelector('label[for=ftStepsSel]').hidden=!sc.num_test_views;
+ $('btnRunAblation').closest('.card').hidden=!sc.num_test_views;
  if(activeId!==sc.scene_id){
    $('film').replaceChildren();
    $('ftStepsSel').value=sc.num_test_views?'150':'0';
@@ -134,9 +136,9 @@ for(const b of $('lensZoom').children)b.onclick=()=>{
  magnification=parseInt(b.textContent);lenses();
 };
 window.addEventListener('keydown',e=>{
- if(e.target.matches('input,select,textarea')||$('trial').open||!$('pane-viewer').classList.contains('active'))return;
- if(e.ctrlKey&&['z','y'].includes(e.key)){e.preventDefault();historyStep(e.key==='z'?'undo':'redo')}
- if(e.code==='Space'&&!e.repeat){e.preventDefault();freezeDetail()}
+ if(e.target.matches('input,select,textarea')||$('trial').open||$('formation').open||!$('pane-viewer').classList.contains('active'))return;
+ if(!inClass()&&e.ctrlKey&&['z','y'].includes(e.key)){e.preventDefault();historyStep(e.key==='z'?'undo':'redo')}
+ if(e.code==='Space'&&!e.repeat&&!$('detail').hidden){e.preventDefault();freezeDetail()}
  if(['ArrowLeft','ArrowRight'].includes(e.key)){
   e.preventDefault();$('viewIdxSlider').value=viewIdx+(e.key==='ArrowLeft'?-1:1);onPresetViewChange();
  }
@@ -147,7 +149,7 @@ async function runAdaptive(params){
  $('trialResult').innerHTML='<h2>测量选区与背景误差</h2><p>正在编码基准和候选模型。每次都从文件解码，按实际字节和背景损失筛选。</p><progress></progress>';
  try{
   const d=await api('/api/refine',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({...params,tolerance:+$('tolerance').value})}).then(r=>r.json());
+   body:JSON.stringify({...params,tolerance:inClass() ? .3 : +$('tolerance').value,interactive:true})}).then(r=>r.json());
   if(activeId!==params.scene_id){dialog.close();return}
   const sc=getCurScene();
   for(const [idx,row] of [d.choices[0],d.choices.at(-1),d.choices.find(r=>r.key===d.selected)].entries()){
@@ -159,52 +161,99 @@ async function runAdaptive(params){
    }
   }
   trialData=d; $('lastTrial').hidden=false;
+  $('tolerance').value=d.params.tolerance;
+  $('tolerance').oninput();
   if(dialog.open)showAdaptive();else requestRender();
  }catch(err){dialog.close();toast(err.message)}
  finally{dialog.classList.remove('loading')}
 }
 function showAdaptive(){
- const d=trialData,a=d.choices[0],hard=d.choices.at(-1),best=d.choices.find(r=>r.key===d.selected);
+ const d=trialData,a=d.choices[0],hard=d.choices.at(-1);
  const delta=n=>(n>0?'+':'')+n.toFixed(2);
  const label=k=>k==='edge'?'边缘基准':k==='100'?'全区优先':'补回 '+k+'%';
- const views=[{crop:d.ref_crop},a,hard,best];
+ const hasMap=!!(d.trial_id && a.allocation);
+ // Cover all feasible candidates, while keeping the common 0–1 dB range easy to drag.
+ const losses=d.choices.filter(r=>r.bytes<=d.limit).map(r=>a.outside_db-r.outside_db);
+ const tolMax=inClass()?Math.min(3,Math.max(1,d.params.tolerance,Math.ceil(Math.max(...losses)*10)/10)):3;
+ let heat=false, mode=hasMap?'flow':'table';
  $('trialResult').innerHTML=`
-  <h2>框内 ${delta(best.inside_db-a.inside_db)} dB　<span>框外 ${delta(best.outside_db-a.outside_db)} dB</span></h2>
-  <p>机位 ${d.params.view_idx}　上限 ${d.limit.toLocaleString()} 字节　框外损失 ≤ ${d.params.tolerance} dB　选用 ${best===a?"基准（未找到更优可行方案）":label(best.key)}</p>
-  <div class="crops four">${views.map((r,i)=>'<figure><img src="data:image/png;base64,'+r.crop+'"><figcaption>'+['未压缩','边缘基准','全区优先','筛选结果'][i]+'</figcaption></figure>').join('')}</div>
-  <div class="row"><button id="heatSwitch">查看误差 ×5</button><button id="expandCrop">放大卷帘对照</button><button class="online" onclick="applyAdaptive('rate_b')">与全区优先对比 ↗</button></div>
+  <h2 id="roiScore"></h2>
+  <p id="roiChoice"></p>
+  <div class="roiControls">
+   <div class="segments" id="roiTabs">
+    <button data-panel="flow" ${hasMap?'':'hidden'}>资源去向</button>
+    <button data-panel="table">画质与数据</button>
+    <button data-panel="zoom" id="expandCrop">放大对照</button>
+   </div>
+   <label class="liveTol" title="相对基准，允许框外画质最多下降多少。只在已有候选里选择。" ${hasMap?'':'hidden'}>背景容差
+    <input id="liveTolerance" aria-label="实时背景容差" type="range" min="0" max="${tolMax}" step=".01" value="${d.params.tolerance}">
+    <output id="liveTolValue" for="liveTolerance">${d.params.tolerance.toFixed(2)} dB</output>
+   </label>
+  </div>
+  <div id="allocationStage"></div>
+  <div class="crops four" hidden></div>
+  <div class="row" id="cropActions" hidden>
+   <button id="heatSwitch">相对底稿的误差 ×5</button>
+   <button class="online" onclick="applyAdaptive('rate_b')">与全区优先对比 ↗</button>
+  </div>
   <section id="zoomStage" hidden>
-    <div class="row"><b>边缘基准</b><span>拖动分隔线</span><select aria-label="卷帘右侧方案" id="zoomOption"></select></div>
+    <div class="row"><b>边缘基准</b><span>拖动分隔线</span><b class="classOnly" id="zoomName"></b><select aria-label="卷帘右侧方案" id="zoomOption"></select></div>
     <div id="zoomCrop"><img alt="基准"><img alt="候选"><i>‹ ›</i><input aria-label="分隔线位置" type="range" min="0" max="100" value="50"></div>
   </section>
-  <table id="metrics"><thead><tr><th>方案</th><th>字节</th><th>框内 dB</th><th>框外 dB</th><th>整图 dB</th><th>其他机位 dB</th></tr></thead>
-  <tbody>${d.choices.map(r=>'<tr class="'+(r===best?'winner':'')+'"><td>'+label(r.key)+(r===best?' ✓':!r.eligible?(r.bytes>d.limit?' 体积超限':' 框外超限'):'')+'</td><td>'+r.bytes.toLocaleString()+'</td><td>'+r.inside_db.toFixed(2)+'</td><td>'+r.outside_db.toFixed(2)+'</td><td>'+r.full_db.toFixed(2)+'</td><td>'+(r.test_db?.toFixed(2)??'—')+'</td></tr>').join('')}</tbody></table>
-  <p>补回比例按框内被删且有误差贡献的 ${d.missing_visible.toLocaleString()} 个点计算。框内、框外与整图均对照当前未压缩渲染。${d.test_views.length?'筛选后另测其余 '+d.test_views.length+' 个机位相对照片的平均 PSNR。':'该底稿不做多视角真值评测。'}</p>`;
+  <table id="metrics" hidden><thead><tr><th>方案</th><th>字节</th><th>框内 dB</th><th>框外 dB</th><th>整图 dB</th><th>其他机位 dB</th></tr></thead>
+  <tbody></tbody></table>
+  <p id="roiNote"></p>`;
+ $('metrics').classList.toggle('noTests',!d.test_views.length);
  const crop=$('zoomCrop'),opts=$('zoomOption'),slider=crop.querySelector('input');
- let heat=false;
- const options=[...d.choices.slice(1),{key:'source',crop:d.ref_crop}];
- options.forEach(r=>opts.add(new Option(r.key==='source'?'未压缩':label(r.key)+(r===best?' ✓':''),r.key)));
- opts.value=best===a?hard.key:best.key;
+ const options=[...d.choices,{key:'source',crop:d.ref_crop}];
+ const four=document.querySelector('#trial .four');
  const draw=()=>{
-  const item=options[opts.selectedIndex];
-  const fmt=heat?'heat':'crop';
-  crop.children[0].src='data:image/png;base64,'+a[fmt];
-  crop.children[1].src='data:image/png;base64,'+(item[fmt]||item.crop);
-  crop.style.setProperty('--cut',slider.value+'%');
+   const item=options[opts.selectedIndex];
+   const fmt=heat?'heat':'crop';
+   crop.children[0].src='data:image/png;base64,'+a[fmt];
+   crop.children[1].src='data:image/png;base64,'+(item[fmt]||item.crop);
+   crop.style.setProperty('--cut',slider.value+'%');
+ };
+ function refresh(){
+   const best=d.choices.find(r=>r.key===d.selected);
+   $('roiScore').innerHTML=`框内 ${delta(best.inside_db-a.inside_db)} dB　<span>框外 ${delta(best.outside_db-a.outside_db)} dB</span>`;
+   $('roiChoice').textContent=`机位 ${d.params.view_idx}　基准保留 ${Math.round(d.params.fraction*100)}%　上限 ${d.limit.toLocaleString()} 字节　选用${label(best.key)}`;
+   const note=mode==='table'?
+      `补回比例按选区内缺失且有误差贡献的 ${d.missing_visible.toLocaleString()} 个点计算。${d.test_views.length?'其他机位只列已测的照片结果。':''}`:
+      best===a?'当前保留基准。向右拖动可放宽框外画质限制。':
+      d.choices.every(r=>r.eligible || r.bytes>d.limit)?'所有符合体积上限的候选都已参与比较，再向右拖动不会换档。':
+      '背景容差决定框外最多能损失多少画质，系统在达标方案中选出框内最清晰的一档。';
+   $('roiNote').textContent='画质以同机位底稿为参照。'+note;
+   const chosen=mode==='flow';
+   for(const b of $('roiTabs').children)b.classList.toggle('chosen',b.dataset.panel===mode);
+   $('allocationStage').hidden=!chosen;
+   $('cropActions').hidden=chosen || inClass();
+   $('zoomStage').hidden=mode!=='zoom';
+   $('metrics').hidden=four.hidden=mode!=='table';
+   if(chosen){
+     paintAllocation($('allocationStage'),best.allocation,d.params.box_norm,a,best);
+   }else if(mode==='table'){
+     four.innerHTML=[{crop:d.ref_crop},a,hard,best].map((r,i)=>'<figure><img src="data:image/png;base64,'+(heat&&r.heat||r.crop)+'"><figcaption>'+['未压缩','边缘基准','全区优先','筛选结果'][i]+'</figcaption></figure>').join('');
+     $('metrics').querySelector('tbody').innerHTML=d.choices.map(r=>'<tr class="'+(r===best?'winner':'')+'"><td>'+label(r.key)+(r===best?' ✓':!r.eligible?(r.bytes>d.limit?' 体积超限':' 框外超限'):'')+'</td><td>'+r.bytes.toLocaleString()+'</td><td>'+r.inside_db.toFixed(2)+'</td><td>'+r.outside_db.toFixed(2)+'</td><td>'+r.full_db.toFixed(2)+'</td><td>'+(r.test_db?.toFixed(2)??'—')+'</td></tr>').join('');
+   }else{
+     opts.hidden=inClass();
+     $('zoomName').textContent='筛选结果 · '+label(best.key);
+     opts.replaceChildren(...options.map(r=>new Option(r.key==='source'?'未压缩':label(r.key)+(r===best?' ✓':''),r.key)));
+     opts.value=best.key;
+     draw();
+   }
+ }
+ for(const b of $('roiTabs').children)b.onclick=()=>{
+   mode=b.dataset.panel;heat=false;$('heatSwitch').textContent='相对底稿的误差 ×5';refresh();
  };
  opts.onchange=slider.oninput=draw;
- $('expandCrop').onclick=()=>{
-  const on=$('zoomStage').hidden;
-  $('zoomStage').hidden=!on;
-  $('metrics').hidden=document.querySelector('#trial .four').hidden=on;
-  $('expandCrop').textContent=on?'返回实测表':'放大卷帘对照';
-  if(on)draw();
- };
  $('heatSwitch').onclick=()=>{
-   heat=!heat; draw();
-   document.querySelectorAll('.four img').forEach((el,i)=>{if(i)el.src='data:image/png;base64,'+views[i][heat?'heat':'crop']});
-   $('heatSwitch').textContent=heat?'查看原色':'查看误差 ×5';
+   heat=!heat;
+   if(mode==='zoom')draw();else refresh();
+   $('heatSwitch').textContent=heat?'查看原色':'相对底稿的误差 ×5';
  };
+ if(hasMap)bindTolerance(d,refresh);
+ refresh();
  if(!$('trial').open)$('trial').showModal();
 }
 function applyAdaptive(left='rate_a'){
@@ -213,8 +262,12 @@ function applyAdaptive(left='rate_a'){
  const [x,y,u,v]=trialData.params.box_norm;cursor=[(x+u)/2,(y+v)/2];
  if(!locked)freezeDetail();
  if(highlight)toggleRoi();
- setLayout('pair');setRenderMode('rgb',document.querySelector('[data-mode=rgb]'));
+ curtainRatio=(x+u)/2;
+ setLayout(inClass()?'split':'pair');setRenderMode('rgb',document.querySelector('[data-mode=rgb]'));
 }
+
+// Closing a trial with Esc or × also updates the viewport's available versions.
+$('trial').addEventListener('close',()=>{if(!rendering)requestRender()});
 
 
 let sourceChosen=false, sampleCache, sourceUrls=[];
