@@ -48,7 +48,10 @@ def main() -> None:
         if any(seg in sp for seg in ["\\.venv\\", "\\.tools\\", "\\data\\", "\\outputs\\", "\\.git\\", "\\.mpl_config\\"]):
             continue
         if p.suffix.lower() in {".py", ".bat", ".md", ".html", ".toml", ".txt"} and p.name != "audit_compliance.py":
-            text_sources.append((sp, p.read_text(encoding="utf-8", errors="ignore")))
+            raw_txt = p.read_text(encoding="utf-8", errors="ignore")
+            if p.suffix.lower() == ".html":
+                raw_txt = re.sub(r"[A-Za-z0-9+/]{64,}={0,2}", "", raw_txt)
+            text_sources.append((sp, raw_txt))
 
     report_docx = PARENT / "《计算机视觉与人工智能基础》期末大作业报告_LiteGS-Studio.docx"
     assert report_docx.exists(), f"Missing final Word report: {report_docx}"
