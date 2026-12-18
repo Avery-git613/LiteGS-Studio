@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111216">
+<title>LiteGS Studio · 三维交互工作台</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="studio.css">
+<script defer src="data.js"></script><script defer src="camera.js"></script><script defer src="viewer.js"></script><script defer src="app.js"></script>
+</head>
+<body>
+<header>
+<div class="brand"><svg width="32" height="32" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M17 3 32 11 17 19 3 11Z" fill="currentColor"/><path d="m3 17 14 8 15-8M3 23l14 8 15-8"/></svg>LiteGS <span>Studio</span></div>
+<nav id="nav"></nav>
+<div class="identity">三维交互工作台</div>
+</header>
+<main>
+<section id="work">
+<div class="bar"><strong id="name"></strong><small id="mode"></small><button id="expand" title="切换大图" aria-label="切换大图"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 8V2H8M12 2H18V8M18 12V18H12M8 18H2V12"/></svg></button></div>
+<div id="field">
+<div id="world">
+<img id="cover" alt="场景预览"><canvas id="canvas" aria-label="三维场景，拖动旋转，双指缩放"></canvas>
+<div id="overlay"><div id="box" hidden></div><div id="pins"></div></div>
+</div>
+<div id="stage" hidden>
+<img id="left" alt="实验画面"><img id="right" alt="实验对照"><b id="split"></b>
+<input id="drag" type="range" aria-label="拖动对比或浏览画面" value="50">
+</div>
+<span id="l"></span><span id="r"></span><span id="toast" role="status" hidden></span>
+</div>
+<div class="foot"><span id="hintText"></span><span id="pos"></span></div>
+</section>
+<aside>
+<section id="modelPanel">
+<div class="label">场景库 <small id="sceneNo"></small></div>
+<div id="scenes" class="thumbs"></div>
+<div id="tools" class="group"></div>
+<div id="subtools"></div>
+<div class="line"><div class="label">显示比例 <output id="amount">100%</output></div><input type="range" aria-label="显示比例" id="density" min="1" max="100" value="100"></div>
+<div class="group"><button id="dots">点云模式</button><button id="home">复位视角</button><button id="orbit">自动运镜</button></div>
+<div class="numbers" id="stats"></div>
+<button class="feature" id="feature"><span>局部保护实验<strong>看清海报上的三个单词</strong></span><img src="media/6015e75b34f6aabc.png" alt="海报文字局部"></button>
+</section>
+<section id="lab" hidden>
+<h1 id="title"></h1><p id="desc"></p>
+<div id="controls"></div>
+<div class="group" id="actions"><button class="primary" id="action"></button><button id="next"></button></div>
+<p id="detail"></p>
+</section>
+</aside>
+</main>
+<footer><span>LiteGS Studio</span> 深圳大学 · 计算机视觉及人工智能</footer>
+</body></html>
